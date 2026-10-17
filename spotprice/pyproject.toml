@@ -1,0 +1,22 @@
+[project]
+name = "spotprice"
+version = "0.1.0"
+description = "Fetch Nordic day-ahead electricity spot prices from Nord Pool and elprisetjustnu.se"
+readme = "README.md"
+authors = [
+    { name = "Niklas Wikström", email = "niklas.wikstrom@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "requests>=2.32",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.9"]
+
+[project.scripts]
+spotprice = "spotprice.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"

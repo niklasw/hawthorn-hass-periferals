@@ -1,0 +1,45 @@
+# Workspace root for the heat pump control project. Each module lives in its own
+# directory with its own pyproject.toml; shared tooling config lives here.
+
+[tool.uv.workspace]
+members = ["spotprice"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "types-requests>=2.32",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF",
+    "BLE",  # no blind `except Exception`
+    "DTZ",  # no naive datetimes
+    "PL",
+    "S",    # bandit
+    "T20",  # no stray print() outside CLIs
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/cli.py" = ["T201"]
+"**/tests/**" = ["S101", "PLR2004"]
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["matplotlib.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["spotprice.cli"]
+disallow_untyped_calls = false  # matplotlib.dates is untyped
+
+[tool.pytest.ini_options]
+testpaths = ["*/tests"]  # keep test file names unique across modules
