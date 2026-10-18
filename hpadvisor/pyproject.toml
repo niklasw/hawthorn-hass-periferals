@@ -1,0 +1,19 @@
+[project]
+name = "hpadvisor"
+version = "0.1.0"
+description = "Cost-optimising advisor for a Panasonic Aquarea heat pump via HeishaMon (MQTT)"
+readme = "README.md"
+authors = [
+    { name = "Niklas Wikström", email = "niklas.wikstrom@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "paho-mqtt>=2.1",
+]
+
+[project.scripts]
+hpadvisor = "hpadvisor.service:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"

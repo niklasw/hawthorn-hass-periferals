@@ -1,0 +1,34 @@
+# hpadvisor configuration. Every option is shown with its default.
+# Broker connection comes from MQTT_HOST, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD.
+
+# Log HeishaMon commands instead of sending them. Set to false (or pass
+# --no-dry-run) once you trust the decisions in hpadvisor/dhw/state.
+dry_run = true
+tick_seconds = 60
+
+[topics]
+heishamon_base = "panasonic_heat_pump"        # HeishaMon's MQTT base topic
+spotprice_schedule = "spotprice/SE3/schedule"  # from the spotprice-mqtt service
+prefix = "hpadvisor"                           # our own status/state topics
+
+[dhw]
+# Tank temperature to plan on. HeishaMon's DHW_Temp (TOP10), or e.g. a one-wire
+# sensor at the top of the tank published by an ESP32 (plain number in °C).
+tank_temp_topic = "panasonic_heat_pump/main/DHW_Temp"
+
+min_temp = 40.0         # comfort minimum: plan so the tank never drops below this (°C)
+boost_temp = 50.0       # heat to this during the cheapest window (°C)
+cooling_rate = 2.0      # how fast the tank cools, losses + typical use (°C/h)
+heating_rate = 10.0     # how fast the heat pump heats the tank (°C/h)
+min_reheat = 5.0        # no run until the tank is this far below boost_temp (avoids short top-ups)
+done_margin = 0.5       # run is done at boost_temp - done_margin
+max_run_hours = 2.0     # safety stop for a run
+use_force_dhw = true    # send SetForceDHW=1 during runs (needed when the tank is above
+                        # target + DHW_Heat_Delta, where the heat pump would not start by itself)
+
+# Outside runs the DHW target is set to min_temp - DHW_Heat_Delta, so the heat pump's
+# own thermostat reheats at min_temp if the advisor stops. The delta is read from
+# HeishaMon (main/DHW_Heat_Delta); this value is used until it has been seen.
+heat_delta_fallback = -5.0
+
+stale_after_minutes = 30.0  # ignore tank temperatures older than this (fail safe: no runs)

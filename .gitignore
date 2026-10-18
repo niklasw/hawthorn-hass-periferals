@@ -12,3 +12,6 @@ build/
 # local test broker
 dev/mosquitto-data/
 dev/*.log
+
+# reference only, not part of the project
+old_concept_code/

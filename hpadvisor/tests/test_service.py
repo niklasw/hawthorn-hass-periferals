@@ -1,0 +1,113 @@
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from hpadvisor.config import Config
+from hpadvisor.service import Service
+
+QUARTER = timedelta(minutes=15)
+
+
+def schedule(start: datetime, prices: list[float]) -> str:
+    return json.dumps(
+        {
+            "prices": [
+                {
+                    "start": (start + i * QUARTER).isoformat(),
+                    "end": (start + (i + 1) * QUARTER).isoformat(),
+                    "price": p,
+                }
+                for i, p in enumerate(prices)
+            ]
+        }
+    )
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> tuple[Service, list[tuple[str, str]]]:
+    svc = Service(Config(dry_run=False))
+    published: list[tuple[str, str]] = []
+
+    def publish(topic: str, payload: str, **_: Any) -> None:
+        published.append((topic, payload))
+
+    monkeypatch.setattr(svc.client, "publish", publish)
+    return svc, published
+
+
+def test_tick_starts_run_in_cheap_slot(service: tuple[Service, list[tuple[str, str]]]) -> None:
+    svc, published = service
+    now = datetime.now(UTC)
+    start = now.replace(minute=0, second=0, microsecond=0)
+    svc._handle("spotprice/SE3/schedule", schedule(start, [20] * 48), retained=True)
+    svc._handle("panasonic_heat_pump/main/DHW_Temp", "43", retained=False)
+    svc._handle("panasonic_heat_pump/main/DHW_Heat_Delta", "-5", retained=True)
+
+    decision = svc.tick(now)
+
+    assert decision.heating
+    commands = [(t, p) for t, p in published if "/commands/" in t]
+    assert commands == [
+        ("panasonic_heat_pump/commands/SetDHWTemp", "50"),
+        ("panasonic_heat_pump/commands/SetForceDHW", "1"),
+    ]
+    state = json.loads(dict(published)["hpadvisor/dhw/state"])
+    assert state["heating"]
+    assert state["tank_temp"] == 43
+
+
+def test_stale_tank_temperature_is_ignored(service: tuple[Service, list[tuple[str, str]]]) -> None:
+    svc, published = service
+    svc._handle("panasonic_heat_pump/main/DHW_Temp", "35", retained=False)
+    decision = svc.tick(datetime.now(UTC) + timedelta(hours=1))
+    assert not decision.heating
+    assert decision.reason == "no recent tank temperature"
+    assert (
+        "panasonic_heat_pump/commands/SetDHWTemp",
+        "45",
+    ) in published  # idle: HP's own thermostat
+
+
+def test_boost_topic_ignores_retained(service: tuple[Service, list[tuple[str, str]]]) -> None:
+    svc, _ = service
+    svc._handle("hpadvisor/dhw/boost", "1", retained=True)
+    assert not svc.controller.boost_requested
+    svc._handle("hpadvisor/dhw/boost", "1", retained=False)
+    assert svc.controller.boost_requested
+
+
+def test_bad_payloads_are_rejected(service: tuple[Service, list[tuple[str, str]]]) -> None:
+    svc, _ = service
+    with pytest.raises(ValueError):
+        svc._handle("panasonic_heat_pump/main/DHW_Temp", "n/a", retained=False)
+    with pytest.raises(ValueError):
+        svc._handle("spotprice/SE3/schedule", "{}", retained=True)
+
+
+def test_shutdown_mid_run_restores_idle(
+    service: tuple[Service, list[tuple[str, str]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, published = service
+
+    class Info:
+        def wait_for_publish(self, timeout: float) -> None:
+            pass
+
+    def publish(topic: str, payload: str, **_: Any) -> Info:
+        published.append((topic, payload))
+        return Info()
+
+    monkeypatch.setattr(svc.client, "publish", publish)
+    svc._handle("panasonic_heat_pump/main/DHW_Temp", "39", retained=False)
+    assert svc.tick(datetime.now(UTC)).heating
+    published.clear()
+
+    svc.shutdown()
+
+    assert published == [
+        ("panasonic_heat_pump/commands/SetDHWTemp", "45"),
+        ("panasonic_heat_pump/commands/SetForceDHW", "0"),
+        ("hpadvisor/status", "offline"),
+    ]

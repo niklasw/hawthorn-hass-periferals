@@ -8,12 +8,13 @@ one module per directory.
 
 | Module | Purpose |
 | --- | --- |
+| [`hpadvisor/`](hpadvisor/) | Heat pump advisor: schedules hot water in cheap hours via HeishaMon (dry-run by default) |
 | [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se, published on MQTT (`spotprice-mqtt`) |
 
 ```sh
 uv sync --all-packages                  # add --all-extras for plotting
 uv run spotprice
-uv run ruff format . && uv run ruff check . && uv run mypy spotprice/src spotprice/tests && uv run pytest
+uv run ruff format . && uv run ruff check . && uv run mypy */src */tests && uv run pytest
 ```
 
 Add a module: `uv init --package <name>` in the root, then add it to `members` in `pyproject.toml`.

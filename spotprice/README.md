@@ -56,4 +56,4 @@ from spotprice import PriceCache, SpotPriceClient
 days = SpotPriceClient(cache=PriceCache()).get_upcoming("SE3")
 ```
 
-Development (from the repo root): `uv run ruff format . && uv run ruff check . && uv run mypy spotprice/src spotprice/tests && uv run pytest`
+Development (from the repo root): `uv run ruff format . && uv run ruff check . && uv run mypy */src */tests && uv run pytest`

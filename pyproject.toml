@@ -2,7 +2,10 @@
 # directory with its own pyproject.toml; shared tooling config lives here.
 
 [tool.uv.workspace]
-members = ["spotprice"]
+members = [
+    "spotprice",
+    "hpadvisor",
+]
 
 [dependency-groups]
 dev = [
