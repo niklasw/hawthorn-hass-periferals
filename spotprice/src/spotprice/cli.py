@@ -5,14 +5,12 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-import time
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime
 
+from spotprice.client import LOCAL_TZ as TZ
 from spotprice.client import DayPrices, PriceCache, SpotPriceClient
 from spotprice.sources import SOURCES, PricePoint, SourceError
 
-TZ = ZoneInfo("Europe/Stockholm")
 AREAS = ("SE1", "SE2", "SE3", "SE4")
 
 
@@ -22,7 +20,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--date",
         type=date.fromisoformat,
-        help="delivery day, YYYY-MM-DD (default: today and tomorrow)",
+        help="delivery day, YYYY-MM-DD (default: today, and tomorrow once published)",
     )
     p.add_argument(
         "--source",
@@ -33,12 +31,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-cache", action="store_true", help="always fetch from the network")
     p.add_argument("--compare", action="store_true", help="fetch from all sources and diff them")
     p.add_argument("--plot", action="store_true", help="plot prices (needs the 'plot' extra)")
-    p.add_argument(
-        "--daemon",
-        type=int,
-        metavar="SECONDS",
-        help="keep running, refreshing every SECONDS",
-    )
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -89,21 +81,16 @@ def plot(days: list[DayPrices]) -> None:
     plt.show()
 
 
-def run_once(client: SpotPriceClient, args: argparse.Namespace) -> list[DayPrices]:
+def fetch(client: SpotPriceClient, args: argparse.Namespace) -> list[DayPrices]:
     if args.date:
-        wanted = [args.date]
+        prices = client.get_day(args.date, args.area)
+        found = [prices] if prices else []
     else:
-        today = datetime.now(TZ).date()
-        wanted = [today, today + timedelta(days=1)]
-
-    found = []
-    for day in wanted:
-        prices = client.get_day(day, args.area)
-        if prices:
-            print_prices(prices)
-            found.append(prices)
-        else:
-            print(f"# {args.area} {day}: no prices available (yet)")
+        found = client.get_upcoming(args.area)
+    for prices in found:
+        print_prices(prices)
+    if not found:
+        print(f"# {args.area}: no prices available (yet)")
     return found
 
 
@@ -123,12 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.compare:
         return print_comparison(client.compare(args.date or datetime.now(TZ).date(), args.area))
 
-    if args.daemon:
-        while True:
-            run_once(client, args)
-            time.sleep(args.daemon)
-
-    found = run_once(client, args)
+    found = fetch(client, args)
     if args.plot and found:
         plot(found)
     return 0 if found else 1

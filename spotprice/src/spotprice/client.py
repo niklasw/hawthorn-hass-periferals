@@ -7,12 +7,17 @@ import logging
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from spotprice.sources import SOURCES, PricePoint, PriceSource, SourceError
 
 log = logging.getLogger(__name__)
+
+LOCAL_TZ = ZoneInfo("Europe/Stockholm")
+# Tomorrow's prices are published around 13:00 CET; no point asking earlier.
+PUBLISH_HOUR = 12
 
 
 def default_cache_dir() -> Path:
@@ -108,6 +113,14 @@ class SpotPriceClient:
                 return result
             log.info("%s: no prices for %s %s", source.name, area, day)
         return None
+
+    def get_upcoming(self, area: str = "SE3", now: datetime | None = None) -> list[DayPrices]:
+        """Today's prices and, once published, tomorrow's."""
+        today = (now or datetime.now(LOCAL_TZ)).astimezone(LOCAL_TZ)
+        wanted = [today.date()]
+        if today.hour >= PUBLISH_HOUR:
+            wanted.append(today.date() + timedelta(days=1))
+        return [prices for day in wanted if (prices := self.get_day(day, area))]
 
     def compare(self, day: date, area: str = "SE3") -> dict[str, list[PricePoint] | SourceError]:
         """Fetch from every source (bypassing the cache) to cross-check them."""

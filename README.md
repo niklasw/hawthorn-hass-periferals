@@ -8,7 +8,7 @@ one module per directory.
 
 | Module | Purpose |
 | --- | --- |
-| [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se |
+| [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se, published on MQTT (`spotprice-mqtt`) |
 
 ```sh
 uv sync --all-packages                  # add --all-extras for plotting

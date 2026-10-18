@@ -8,3 +8,7 @@ dist/
 build/
 *.egg-info/
 .env
+
+# local test broker
+dev/mosquitto-data/
+dev/*.log
