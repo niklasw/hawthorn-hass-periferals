@@ -1,0 +1,40 @@
+# spotprice-mqtt configuration. Use with --config or SPOTPRICE_CONFIG=path.
+# Environment variables (MQTT_HOST, MQTT_PORT, MQTT_USERNAME, MQTT_PASSWORD,
+# SPOTPRICE_AREA, SPOTPRICE_TOPIC_PREFIX) override the values here.
+
+area = "SE3"
+# topic_prefix = "spotprice/SE3"   # default: spotprice/<area>
+
+[mqtt]
+host = "localhost"
+port = 1883
+# username = "spotprice"
+# password: better set MQTT_PASSWORD in the environment than keep it here
+
+# Price on top of spot, öre/kWh excluding VAT. Each [[tariff]] applies from its
+# valid_from date (local time) until the next one. Without any [[tariff]] only
+# spot prices are published. Peak rule: peak_months x peak_weekdays x peak_hours.
+# All tariff options with their defaults:
+#
+#   energy_tax    = 36.0
+#   supplier_fee  = 0.0                # retailer's mark-up per kWh
+#   vat           = 0.25
+#   peak_months   = [1, 2, 3, 11, 12]
+#   peak_weekdays = [1, 2, 3, 4, 5]    # Monday = 1
+#   peak_hours    = [6, 22]            # from 06:00 up to (not including) 22:00
+
+# Vattenfall time-of-use tariff 2026 (from the old HA templates).
+[[tariff]]
+valid_from = 2026-01-01
+transfer_peak = 53.6
+transfer_low = 21.44
+energy_tax = 36.0
+supplier_fee = 7.0
+
+# Vattenfall time-of-use tariff 2027.
+[[tariff]]
+valid_from = 2027-01-01
+transfer_peak = 80.0
+transfer_low = 32.0
+energy_tax = 36.0
+supplier_fee = 7.0

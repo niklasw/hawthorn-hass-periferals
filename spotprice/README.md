@@ -17,7 +17,8 @@ latest values the moment they connect:
 | Topic | Payload |
 | --- | --- |
 | `spotprice/SE3/schedule` | JSON: all known prices from today 00:00 (plus tomorrow once published) |
-| `spotprice/SE3/now` | Current price, plain number in öre/kWh, updated every 15 minutes |
+| `spotprice/SE3/now` | Current spot price, plain number in öre/kWh, updated every 15 minutes |
+| `spotprice/SE3/now_total` | Current total price incl. transfer, tax, fee and VAT (only with a tariff) |
 | `spotprice/SE3/status` | `online` / `offline` (MQTT last will: set by the broker if the service dies) |
 
 ```json
@@ -26,13 +27,34 @@ latest values the moment they connect:
  "prices": [{"start": "2026-10-17T00:00:00+02:00", "end": "2026-10-17T00:15:00+02:00", "price": 61.309}]}
 ```
 
-Configuration is through environment variables: `MQTT_HOST` (default `localhost`), `MQTT_PORT`
-(`1883`), `MQTT_USERNAME`, `MQTT_PASSWORD`, `SPOTPRICE_AREA` (`SE3`) and
-`SPOTPRICE_TOPIC_PREFIX` (`spotprice/<area>`).
+With a tariff configured, every price also carries what comes on top of spot. All amounts
+are öre/kWh excluding VAT, except `total`, which includes it:
+
+```json
+{"start": "2027-01-04T09:00:00+01:00", "end": "2027-01-04T09:15:00+01:00", "price": 50.0,
+ "transfer": 80.0, "tax": 36.0, "fee": 7.0, "peak": true, "total": 216.25}
+```
+
+`total = (price + transfer + tax + fee) × (1 + vat)`. `price` stays spot only, so older
+subscribers keep working.
+
+## Configuration
+
+A TOML file, given with `--config` or `SPOTPRICE_CONFIG`. See
+[`spotprice.example.toml`](spotprice.example.toml) for every option. It holds the area,
+topic prefix, MQTT broker and the grid tariffs. Each `[[tariff]]` applies from its
+`valid_from` date, so next year's prices can be entered in advance. The peak rate applies in
+`peak_months` × `peak_weekdays` × `peak_hours` (Vattenfall: November to March, weekdays
+06–22). Public holidays are not treated specially.
+
+Environment variables override the file: `MQTT_HOST`, `MQTT_PORT`, `MQTT_USERNAME`,
+`MQTT_PASSWORD`, `SPOTPRICE_AREA` and `SPOTPRICE_TOPIC_PREFIX`. Without a file, the defaults
+are `localhost:1883`, `SE3`, `spotprice/<area>` and no tariff (spot prices only).
 
 ```sh
-MQTT_HOST=broker.lan uv run spotprice-mqtt          # run until stopped
-MQTT_HOST=broker.lan uv run spotprice-mqtt --once   # publish once and exit
+cp spotprice/spotprice.example.toml spotprice.toml               # edit to taste
+uv run spotprice-mqtt --config spotprice.toml          # run until stopped
+uv run spotprice-mqtt --config spotprice.toml --once   # publish once and exit
 mosquitto_sub -h broker.lan -t 'spotprice/#' -v     # watch it
 ```
 
@@ -44,6 +66,7 @@ lost them.
 ```sh
 uv run spotprice               # today (+ tomorrow once published), SE3
 uv run spotprice --area SE4 --date 2026-10-17
+uv run spotprice --config spotprice.toml   # also show transfer fee and total
 uv run spotprice --compare     # cross-check the two sources
 uv run spotprice --plot        # needs: uv sync --extra plot
 ```

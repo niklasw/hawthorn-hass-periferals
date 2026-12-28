@@ -20,18 +20,15 @@ connects. With the default prefix ``spotprice/<area>``:
     ``online`` or ``offline``. ``offline`` is also the MQTT last will, so it is
     set by the broker if the service dies.
 
-Configured through environment variables:
+With a tariff configured (see ``spotprice.config``), each price also carries the
+grid transfer fee, energy tax, supplier fee (öre/kWh excl. VAT), whether it is
+peak time, and ``total``: what a kWh costs, VAT included::
 
-==========================  ===================  ===============================
-Variable                    Default              Meaning
-==========================  ===================  ===============================
-``MQTT_HOST``               ``localhost``        Broker host
-``MQTT_PORT``               ``1883``             Broker port
-``MQTT_USERNAME``           (none)               Broker user
-``MQTT_PASSWORD``           (none)               Broker password
-``SPOTPRICE_AREA``          ``SE3``              Price area
-``SPOTPRICE_TOPIC_PREFIX``  ``spotprice/<area>``  Topic prefix
-==========================  ===================  ===============================
+    {"start": ..., "end": ..., "price": 61.31, "transfer": 80.0, "tax": 36.0,
+     "fee": 0.0, "peak": true, "total": 221.64}
+
+``spotprice/SE3/now_total``
+    The current total price in öre/kWh incl. VAT. Empty when no tariff covers now.
 """
 
 from __future__ import annotations
@@ -40,13 +37,12 @@ import argparse
 import contextlib
 import json
 import logging
-import os
 import signal
 import sys
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 import paho.mqtt.client as mqtt
@@ -55,33 +51,13 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
 from spotprice.client import LOCAL_TZ, DayPrices, PriceCache, SpotPriceClient
+from spotprice.config import Settings
 from spotprice.sources import PricePoint
+from spotprice.tariff import Tariff, cost
 
 log = logging.getLogger(__name__)
 
 SLOT = timedelta(minutes=15)
-
-
-@dataclass(frozen=True, slots=True)
-class Settings:
-    host: str = "localhost"
-    port: int = 1883
-    username: str | None = None
-    password: str | None = None
-    area: str = "SE3"
-    prefix: str = "spotprice/SE3"
-
-    @classmethod
-    def from_env(cls) -> Settings:
-        area = os.environ.get("SPOTPRICE_AREA", "SE3")
-        return cls(
-            host=os.environ.get("MQTT_HOST", "localhost"),
-            port=int(os.environ.get("MQTT_PORT", "1883")),
-            username=os.environ.get("MQTT_USERNAME") or None,
-            password=os.environ.get("MQTT_PASSWORD") or None,
-            area=area,
-            prefix=os.environ.get("SPOTPRICE_TOPIC_PREFIX", f"spotprice/{area}").rstrip("/"),
-        )
 
 
 class MqttPublish(Protocol):
@@ -90,20 +66,32 @@ class MqttPublish(Protocol):
     def publish(self, topic: str, payload: str, qos: int, retain: bool) -> Any: ...
 
 
-def schedule_payload(days: Sequence[DayPrices], area: str) -> dict[str, Any]:
+def price_entry(p: PricePoint, tariffs: Sequence[Tariff]) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "start": p.start.astimezone(LOCAL_TZ).isoformat(),
+        "end": p.end.astimezone(LOCAL_TZ).isoformat(),
+        "price": round(p.ore_per_kwh, 3),
+    }
+    if c := cost(tariffs, p.start, p.ore_per_kwh):
+        entry |= {
+            "transfer": round(c.transfer, 3),
+            "tax": round(c.tax, 3),
+            "fee": round(c.fee, 3),
+            "peak": c.peak,
+            "total": round(c.total, 3),
+        }
+    return entry
+
+
+def schedule_payload(
+    days: Sequence[DayPrices], area: str, tariffs: Sequence[Tariff] = ()
+) -> dict[str, Any]:
+    """``price`` is spot, ``total`` includes transfer, tax, fee and VAT (all öre/kWh)."""
     return {
         "area": area,
         "unit": "öre/kWh",
         "sources": {d.day.isoformat(): d.source for d in days},
-        "prices": [
-            {
-                "start": p.start.astimezone(LOCAL_TZ).isoformat(),
-                "end": p.end.astimezone(LOCAL_TZ).isoformat(),
-                "price": round(p.ore_per_kwh, 3),
-            }
-            for d in days
-            for p in d.points
-        ],
+        "prices": [price_entry(p, tariffs) for d in days for p in d.points],
     }
 
 
@@ -143,19 +131,21 @@ class Publisher:
         days = self.prices.get_upcoming(self.settings.area, now)
         if not days:
             log.warning("No prices available for %s", self.settings.area)
-        self._publish(
-            "schedule", json.dumps(schedule_payload(days, self.settings.area), ensure_ascii=False)
-        )
+        payload = schedule_payload(days, self.settings.area, self.settings.tariffs)
+        self._publish("schedule", json.dumps(payload, ensure_ascii=False))
         point = current_point(days, now)
         self._publish("now", f"{point.ore_per_kwh:.3f}" if point else "")
+        if self.settings.tariffs:
+            c = cost(self.settings.tariffs, point.start, point.ore_per_kwh) if point else None
+            self._publish("now_total", f"{c.total:.3f}" if c else "")
 
 
 def run(settings: Settings, *, once: bool = False) -> None:
     status = f"{settings.prefix}/status"
     client = mqtt.Client(CallbackAPIVersion.VERSION2, client_id=f"spotprice-{settings.area}")
     client.will_set(status, "offline", qos=1, retain=True)
-    if settings.username:
-        client.username_pw_set(settings.username, settings.password)
+    if settings.mqtt.username:
+        client.username_pw_set(settings.mqtt.username, settings.mqtt.password)
     client.reconnect_delay_set(min_delay=1, max_delay=120)
 
     connected = threading.Event()
@@ -170,18 +160,18 @@ def run(settings: Settings, *, once: bool = False) -> None:
         if reason_code.is_failure:
             log.error("MQTT connection refused: %s", reason_code)
             return
-        log.info("Connected to %s:%d", settings.host, settings.port)
+        log.info("Connected to %s:%d", settings.mqtt.host, settings.mqtt.port)
         client.publish(status, "online", qos=1, retain=True)
         connected.set()
 
     client.on_connect = on_connect
-    client.connect_async(settings.host, settings.port)
+    client.connect_async(settings.mqtt.host, settings.mqtt.port)
     client.loop_start()
 
     publisher = Publisher(client, SpotPriceClient(cache=PriceCache()), settings)
     try:
         while not connected.wait(timeout=30):
-            log.warning("Waiting for MQTT broker at %s:%d", settings.host, settings.port)
+            log.warning("Waiting for MQTT broker at %s:%d", settings.mqtt.host, settings.mqtt.port)
         while True:
             if connected.is_set():  # first connect or reconnect: resend all retained topics
                 connected.clear()
@@ -200,6 +190,7 @@ def run(settings: Settings, *, once: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Publish spot prices to MQTT (see module docs).")
+    p.add_argument("--config", type=Path, help="TOML config file (default: $SPOTPRICE_CONFIG)")
     p.add_argument("--once", action="store_true", help="publish once and exit")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
@@ -207,10 +198,17 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
     )
+    try:
+        settings = Settings.load(args.config)
+    except (OSError, ValueError) as e:  # TOMLDecodeError is a ValueError
+        log.error("Bad config: %s", e)
+        return 2
+    if not settings.tariffs:
+        log.info("No [[tariff]] configured: publishing spot prices only")
     # Exit through the `finally` above on SIGTERM (systemd stop) as well as Ctrl-C.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with contextlib.suppress(KeyboardInterrupt):
-        run(Settings.from_env(), once=args.once)
+        run(settings, once=args.once)
     return 0
 
 

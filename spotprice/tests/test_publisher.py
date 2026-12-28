@@ -1,10 +1,9 @@
 import json
 from datetime import UTC, date, datetime, timedelta
 
-from spotprice import DayPrices, PricePoint, SpotPriceClient
+from spotprice import DayPrices, PricePoint, Settings, SpotPriceClient, Tariff
 from spotprice.publisher import (
     Publisher,
-    Settings,
     current_point,
     schedule_payload,
     seconds_to_next_slot,
@@ -87,3 +86,25 @@ def test_now_cleared_without_prices() -> None:
     mqtt = FakeMqtt()
     Publisher(mqtt, FakePrices([]), Settings()).tick(START)
     assert mqtt.published[-1] == ("spotprice/SE3/now", "")
+
+
+TARIFF = Tariff(date(2026, 1, 1), transfer_peak=80.0, transfer_low=32.0, energy_tax=36.0)
+
+
+def test_schedule_payload_with_tariff() -> None:
+    entry = schedule_payload(DAYS, "SE3", (TARIFF,))["prices"][0]
+    # Saturday 00:00: low rate
+    assert entry["price"] == 60.0
+    assert (entry["transfer"], entry["tax"], entry["fee"], entry["peak"]) == (
+        32.0,
+        36.0,
+        0.0,
+        False,
+    )
+    assert entry["total"] == round((60 + 32 + 36) * 1.25, 3)
+
+
+def test_publishes_now_total_with_tariff() -> None:
+    mqtt = FakeMqtt()
+    Publisher(mqtt, FakePrices(DAYS), Settings(tariffs=(TARIFF,))).tick(START)
+    assert mqtt.published[-1] == ("spotprice/SE3/now_total", "160.000")

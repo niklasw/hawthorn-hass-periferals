@@ -9,7 +9,7 @@ one module per directory.
 | Module | Purpose |
 | --- | --- |
 | [`hpadvisor/`](hpadvisor/) | Heat pump advisor: schedules hot water in cheap hours via HeishaMon (dry-run by default) |
-| [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se, published on MQTT (`spotprice-mqtt`) |
+| [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se, plus grid tariff, tax and VAT, published on MQTT (`spotprice-mqtt`) |
 
 ```sh
 uv sync --all-packages                  # add --all-extras for plotting

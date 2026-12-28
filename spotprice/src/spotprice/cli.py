@@ -6,10 +6,13 @@ import argparse
 import logging
 import sys
 from datetime import date, datetime
+from pathlib import Path
 
 from spotprice.client import LOCAL_TZ as TZ
 from spotprice.client import DayPrices, PriceCache, SpotPriceClient
+from spotprice.config import Settings
 from spotprice.sources import SOURCES, PricePoint, SourceError
+from spotprice.tariff import Tariff, cost
 
 AREAS = ("SE1", "SE2", "SE3", "SE4")
 
@@ -28,6 +31,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         help="use only this source (repeat to set fallback order)",
     )
+    p.add_argument(
+        "--config",
+        type=Path,
+        help="TOML config with [[tariff]] to also show totals (default: $SPOTPRICE_CONFIG)",
+    )
     p.add_argument("--no-cache", action="store_true", help="always fetch from the network")
     p.add_argument("--compare", action="store_true", help="fetch from all sources and diff them")
     p.add_argument("--plot", action="store_true", help="plot prices (needs the 'plot' extra)")
@@ -35,10 +43,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def print_prices(prices: DayPrices) -> None:
+def print_prices(prices: DayPrices, tariffs: tuple[Tariff, ...] = ()) -> None:
     print(f"# {prices.area} {prices.day} from {prices.source}")
+    if tariffs:
+        print("#                     spot  transfer     total (öre/kWh, total incl. VAT)")
     for p in prices.points:
-        print(f"{p.start.astimezone(TZ):%Y-%m-%d %H:%M}  {p.ore_per_kwh:8.2f}")
+        line = f"{p.start.astimezone(TZ):%Y-%m-%d %H:%M}  {p.ore_per_kwh:8.2f}"
+        if c := cost(tariffs, p.start, p.ore_per_kwh):
+            line += f"  {c.transfer:8.2f}  {c.total:8.2f}{'  peak' if c.peak else ''}"
+        print(line)
 
 
 def print_comparison(results: dict[str, list[PricePoint] | SourceError]) -> int:
@@ -81,14 +94,16 @@ def plot(days: list[DayPrices]) -> None:
     plt.show()
 
 
-def fetch(client: SpotPriceClient, args: argparse.Namespace) -> list[DayPrices]:
+def fetch(
+    client: SpotPriceClient, args: argparse.Namespace, tariffs: tuple[Tariff, ...] = ()
+) -> list[DayPrices]:
     if args.date:
         prices = client.get_day(args.date, args.area)
         found = [prices] if prices else []
     else:
         found = client.get_upcoming(args.area)
     for prices in found:
-        print_prices(prices)
+        print_prices(prices, tariffs)
     if not found:
         print(f"# {args.area}: no prices available (yet)")
     return found
@@ -110,7 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.compare:
         return print_comparison(client.compare(args.date or datetime.now(TZ).date(), args.area))
 
-    found = fetch(client, args)
+    try:
+        tariffs = Settings.load(args.config).tariffs
+    except (OSError, ValueError) as e:
+        print(f"Bad config: {e}", file=sys.stderr)
+        return 2
+    found = fetch(client, args, tariffs)
     if args.plot and found:
         plot(found)
     return 0 if found else 1
