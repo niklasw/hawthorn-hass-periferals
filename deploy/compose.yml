@@ -1,0 +1,41 @@
+# Peripheral services for Home Assistant / the heat pump. See README.md here.
+#   docker compose up -d --build      # build and (re)start everything
+#   docker compose logs -f hpadvisor  # follow one app
+name: peripherals
+
+x-app: &app
+  build: ..
+  image: peripherals:latest
+  restart: unless-stopped
+  network_mode: host        # mosquitto runs on the Pi host: reach it as localhost
+  env_file:
+    - path: .env            # optional: MQTT_USERNAME / MQTT_PASSWORD, see .env.example
+      required: false
+  environment:
+    TZ: Europe/Stockholm
+    MQTT_HOST: localhost
+  volumes:
+    - ./config:/config:ro
+  logging:
+    driver: local           # rotated, so logs can't fill the SD card
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  spotprice:
+    <<: *app
+    container_name: spotprice
+    command: ["spotprice-mqtt", "--config", "/config/spotprice.toml"]
+    volumes:
+      - ./config:/config:ro
+      - spotprice-cache:/cache    # fetched prices, survives rebuilds
+
+  hpadvisor:
+    <<: *app
+    container_name: hpadvisor
+    # dry_run is set in config/hpadvisor.toml
+    command: ["hpadvisor", "--config", "/config/hpadvisor.toml"]
+
+volumes:
+  spotprice-cache:

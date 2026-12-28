@@ -17,4 +17,7 @@ uv run spotprice
 uv run ruff format . && uv run ruff check . && uv run mypy */src */tests && uv run pytest
 ```
 
-Add a module: `uv init --package <name>` in the root, then add it to `members` in `pyproject.toml`.
+Deployment on the Raspberry Pi (Docker, one container per app): see [`deploy/`](deploy/README.md).
+
+Add a module: `uv init --package <name>` in the root, then add it to `members` in `pyproject.toml`,
+and to `Dockerfile` and `deploy/compose.yml`.

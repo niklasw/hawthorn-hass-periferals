@@ -1,0 +1,11 @@
+**/.venv
+**/__pycache__
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache
+**/.env
+**/tests
+.git
+dev
+deploy
+old_concept_code
