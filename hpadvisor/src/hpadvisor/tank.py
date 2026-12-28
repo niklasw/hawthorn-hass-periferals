@@ -35,10 +35,10 @@ class Layer:
 
 # Positions from hpadvisor/README-tank-sensors.md.
 DEFAULT_LAYERS = (
-    Layer("t030", 30, "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"),  # just above the return lines
-    Layer("t095", 95, "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22"),
-    Layer("t130", 130, "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A"),  # radiator hot inlet
-    Layer("t161", 161, "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"),  # top DHW coil
+    Layer("t030", 30, "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"),  # just above the return lines
+    Layer("t095", 95, "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A"),
+    Layer("t130", 130, "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22"),  # radiator hot inlet (clamped)
+    Layer("t161", 161, "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"),  # top DHW coil
 )
 DEFAULT_PIPES = {
     "radiator_supply": "sensors/T/esp32/2/28:63:CA:62:54:22:08:FB",

@@ -8,11 +8,11 @@ from hpadvisor.config import Config
 from hpadvisor.prices import parse_schedule
 from hpadvisor.service import Service
 
-TOP = "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"  # default t161 layer
+TOP = "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"  # default t161 layer
 
 
 def w1(temp: float | str) -> str:
-    return json.dumps({"index": 4, "address": "28:FF:64:1F:5B:C6:70:B8", "value": temp})
+    return json.dumps({"index": 4, "address": "28:37:94:8C:54:22:08:62", "value": temp})
 
 
 QUARTER = timedelta(minutes=15)

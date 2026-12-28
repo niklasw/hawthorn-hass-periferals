@@ -11,16 +11,16 @@ Note that the sensors (or ESP) occationally misses a measurement and a negative
 
 Measured from floor. Topic on MQTT bus and Hass mqtt.sensor id
 
--  30 cm. Thermowell. ~7 cm above the HP and(!) radiator return line
+- 161 cm. Thermowell. Same level as top DHW supply connection.
     - state_topic: "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"
     - unique_id: sensor.temperature.acc_tank_1
--  95 cm. Thermowell.
+- 130 cm. Clamped btw tank insulation and top rad. supply connection.
     - state_topic: "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22"
     - unique_id: sensor.temperature.acc_tank_2
-- 130 cm. Clamped btw tank insulation and top rad. supply connection.
+-  95 cm. Thermowell.
     - state_topic: "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A"
     - unique_id: sensor.temperature.acc_tank_3
-- 161 cm. Thermowell. Same level as top DHW supply connection.
+-  30 cm. Thermowell. ~7 cm above the HP and(!) radiator return line
     - "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"
     - unique_id: sensor.temperature.acc_tank_4
 
@@ -37,6 +37,6 @@ Mounted on pipes, under insulation.
 - Heat pump return line (close to tank)
     - state_topic: "sensors/T/esp32/2/28:FF:64:1F:5B:C7:1E:06"
     - unique_id: sensor.temperature.heatpump_line_return
-- Heat pump return line (close to tank)
+- Heat pump supply line (close to tank)
     - state_topic: "sensors/T/esp32/2/28:FF:64:1F:5B:CB:F5:82"
     - unique_id: sensor.temperature.heatpump_line_supply
