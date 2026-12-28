@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from hpadvisor.config import Config
+from hpadvisor.prices import parse_schedule
 from hpadvisor.service import Service
 
 QUARTER = timedelta(minutes=15)
@@ -111,3 +112,24 @@ def test_shutdown_mid_run_restores_idle(
         ("panasonic_heat_pump/commands/SetForceDHW", "0"),
         ("hpadvisor/status", "offline"),
     ]
+
+
+def test_parse_schedule_prefers_total_price() -> None:
+    payload = json.dumps(
+        {
+            "prices": [
+                {
+                    "start": "2027-01-04T05:45:00+01:00",
+                    "end": "2027-01-04T06:00:00+01:00",
+                    "price": 50.0,
+                    "total": 156.25,
+                },
+                {
+                    "start": "2027-01-04T06:00:00+01:00",
+                    "end": "2027-01-04T06:15:00+01:00",
+                    "price": 40.0,
+                },
+            ]
+        }
+    )
+    assert [s.price for s in parse_schedule(payload)] == [156.25, 40.0]

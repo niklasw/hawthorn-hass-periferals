@@ -2,7 +2,8 @@
 
 The tank cools at roughly ``cooling_rate`` °C/h (losses plus typical use). Each
 time it is allowed to reheat, the planner picks the start time with the lowest
-average spot price over the heating run, among the times between:
+average price over the heating run (total price incl. grid transfer when
+spotprice provides it, see `hpadvisor.prices`), among the times between:
 
 * **earliest**: when the tank has cooled ``min_reheat`` below ``boost_temp``
   (no short top-ups), and

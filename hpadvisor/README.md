@@ -1,7 +1,7 @@
 # hpadvisor
 
 Cost-optimising advisor for a Panasonic Aquarea heat pump, talking to
-[HeishaMon](https://github.com/Egyras/HeishaMon) over MQTT. It reads spot prices from the
+[HeishaMon](https://github.com/Egyras/HeishaMon) over MQTT. It reads prices from the
 `spotprice-mqtt` service and heats the hot water tank in the cheapest windows.
 
 **Status: first version, domestic hot water (DHW) only, dry-run by default.** Space
@@ -15,8 +15,11 @@ plans the next heating run between two times:
 - **earliest**: when the tank has cooled `min_reheat` below `boost_temp` (no short top-ups);
 - **deadline**: when the tank is predicted to reach `min_temp`.
 
-Among those start times it picks the one with the lowest average spot price over the run
-(length from `heating_rate`). When the run starts it sends `SetDHWTemp=boost_temp` and
+Among those start times it picks the one with the lowest average price over the run
+(length from `heating_rate`). The price is each slot's `total` from spotprice: spot plus grid
+transfer, energy tax and fee, incl. VAT. So a run avoids peak-tariff hours (weekdays 06–22 in
+winter) unless spot is cheap enough to make up for it. Without a tariff in spotprice it falls
+back to the spot price. `avg_price` in `hpadvisor/dhw/state` is on the same basis. When the run starts it sends `SetDHWTemp=boost_temp` and
 `SetForceDHW=1`. When the tank reaches `boost_temp` (or after `max_run_hours`) it sends
 `SetForceDHW=0` and sets the idle target.
 

@@ -1,4 +1,9 @@
-"""Spot prices as published by the spotprice service on MQTT."""
+"""Electricity prices as published by the spotprice service on MQTT.
+
+Each slot's price is what a kWh costs then: ``total`` (spot + grid transfer +
+energy tax + fee, incl. VAT) when spotprice has a tariff configured, else the
+plain spot ``price``. Planning on the total moves runs out of peak-tariff hours.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,7 @@ from datetime import datetime
 class Slot:
     start: datetime
     end: datetime
-    price: float  # öre/kWh
+    price: float  # öre/kWh: total incl. transfer, tax and VAT, or spot if no total
 
 
 def parse_schedule(payload: bytes | str) -> list[Slot]:
@@ -23,11 +28,11 @@ def parse_schedule(payload: bytes | str) -> list[Slot]:
             Slot(
                 datetime.fromisoformat(p["start"]),
                 datetime.fromisoformat(p["end"]),
-                float(p["price"]),
+                float(p["total"] if p.get("total") is not None else p["price"]),
             )
             for p in data["prices"]
         ]
-    except (KeyError, TypeError, json.JSONDecodeError) as e:
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as e:
         raise ValueError(f"malformed price schedule: {e!r}") from e
     return sorted(slots, key=lambda s: s.start)
 
