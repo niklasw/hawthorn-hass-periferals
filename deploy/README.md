@@ -42,7 +42,8 @@ Logs are rotated (3 × 10 MB per container), so they can't fill the SD card.
 1. Docker: the Pi needs **docker-ce** with the compose plugin, not bullseye's own `docker.io`,
    which can't unpack current images. It's already installed for Home Assistant; check with
    `docker compose version`.
-2. Code: `git clone <peripherals repo> ~/peripherals`.
+2. Code: `git clone https://github.com/niklasw/hawthorn-hass-periferals.git ~/peripherals`
+   (public repo: no keys needed on the Pi; never commit `.env` or passwords).
 3. Broker login (only if mosquitto requires one):
    `cp .env.example .env` and fill it in.
 4. `cd ~/peripherals/deploy && docker compose up -d --build`. The first build takes a few minutes
