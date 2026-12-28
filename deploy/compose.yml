@@ -13,7 +13,7 @@ x-app: &app
       required: false
   environment:
     TZ: Europe/Stockholm
-    MQTT_HOST: localhost
+    MQTT_HOST: ${MQTT_HOST:-localhost}   # override in .env if the broker is not on localhost
   volumes:
     - ./config:/config:ro
   logging:
