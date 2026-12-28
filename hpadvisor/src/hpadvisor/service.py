@@ -1,11 +1,12 @@
 """MQTT service: ``uv run hpadvisor --config hpadvisor.toml``.
 
-Subscribes to the spot price schedule, the tank temperature and HeishaMon's
-state, decides once per tick and sends HeishaMon commands. Publishes its own
-retained topics under ``<prefix>/`` (default ``hpadvisor/``):
+Subscribes to the price schedule, the one-wire tank and pipe sensors and
+HeishaMon's state, decides once per tick and sends HeishaMon commands. Publishes
+its own retained topics under ``<prefix>/`` (default ``hpadvisor/``):
 
-``hpadvisor/status``     ``online`` / ``offline`` (last will)
-``hpadvisor/dhw/state``  JSON: current decision, reason and next planned run
+``hpadvisor/status``      ``online`` / ``offline`` (last will)
+``hpadvisor/dhw/state``   JSON: current decision, reason and next planned run
+``hpadvisor/tank/state``  JSON: tank layer and pipe temperatures, stored energy
 
 Publish anything (not retained) to ``hpadvisor/dhw/boost`` to start a hot
 water run right away, regardless of price.
@@ -21,7 +22,7 @@ import signal
 import sys
 import threading
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -41,6 +42,7 @@ from hpadvisor.heishamon import (
     desired_settings,
 )
 from hpadvisor.prices import Slot, parse_schedule
+from hpadvisor.tank import Reading, TankSnapshot, parse_temperature, snapshot, tank_payload
 
 log = logging.getLogger(__name__)
 
@@ -52,8 +54,7 @@ class Inputs:
     """Latest values from MQTT, written by the network thread."""
 
     slots: list[Slot] = field(default_factory=list)
-    tank_temp: float | None = None
-    tank_temp_at: datetime | None = None
+    sensors: dict[str, Reading] = field(default_factory=dict)  # by tank layer / pipe name
     hp: HeatPumpState = field(default_factory=HeatPumpState)
 
 
@@ -82,6 +83,11 @@ def state_payload(
     }
 
 
+def dhw_temperature(tank: TankSnapshot, cfg: Config) -> float | None:
+    """The tank temperature hot water is planned on, None if that sensor is stale."""
+    return tank.layers[cfg.dhw.tank_layer]
+
+
 class Service:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
@@ -93,6 +99,8 @@ class Service:
         topics = cfg.topics
         self.status_topic = f"{topics.prefix}/status"
         self.state_topic = f"{topics.prefix}/dhw/state"
+        self.tank_topic = f"{topics.prefix}/tank/state"
+        self.sensor_topics = cfg.tank.topics
         self.boost_topic = f"{topics.prefix}/dhw/boost"
         self.main_prefix = f"{topics.heishamon_base}/main/"
 
@@ -106,6 +114,7 @@ class Service:
 
         self.sender = CommandSender(self._publish, topics.heishamon_base, dry_run=cfg.dry_run)
         self._last_state = ""
+        self._last_tank = ""
 
     def _publish(self, topic: str, payload: str, *, retain: bool = False) -> None:
         self.client.publish(topic, payload, qos=1, retain=retain)
@@ -124,13 +133,13 @@ class Service:
         log.info("Connected to %s:%d", self.cfg.mqtt.host, self.cfg.mqtt.port)
         subscriptions = [
             self.cfg.topics.spotprice_schedule,
-            self.cfg.dhw.tank_temp_topic,
+            *self.sensor_topics,
             self.boost_topic,
             *(self.main_prefix + name for name in STATE_TOPICS),
         ]
         client.subscribe([(t, 1) for t in dict.fromkeys(subscriptions)])
         client.publish(self.status_topic, "online", qos=1, retain=True)
-        self._last_state = ""  # republish state after (re)connect
+        self._last_state = self._last_tank = ""  # republish state after (re)connect
 
     def _on_message(self, client: mqtt.Client, userdata: object, msg: mqtt.MQTTMessage) -> None:
         payload = msg.payload.decode(errors="replace").strip()
@@ -144,9 +153,8 @@ class Service:
             if topic == self.cfg.topics.spotprice_schedule:
                 self.inputs.slots = parse_schedule(payload)
                 log.debug("Got %d price slots", len(self.inputs.slots))
-            if topic == self.cfg.dhw.tank_temp_topic:
-                self.inputs.tank_temp = float(payload)
-                self.inputs.tank_temp_at = datetime.now(UTC)
+            if name := self.sensor_topics.get(topic):
+                self.inputs.sensors[name] = Reading(parse_temperature(payload), datetime.now(UTC))
             if topic.startswith(self.main_prefix):
                 self.inputs.hp.update(topic.removeprefix(self.main_prefix), payload)
         if topic == self.boost_topic and not retained:  # a retained boost would fire on every start
@@ -157,25 +165,28 @@ class Service:
     def tick(self, now: datetime) -> Decision:
         with self.lock:
             slots = list(self.inputs.slots)
-            tank_temp = self.inputs.tank_temp
-            fresh = self.inputs.tank_temp_at is not None and now - self.inputs.tank_temp_at < (
-                timedelta(minutes=self.cfg.dhw.stale_after_minutes)
-            )
+            tank = snapshot(self.cfg.tank, self.inputs.sensors, now)
             hp = replace(self.inputs.hp)  # snapshot
 
+        tank_state = json.dumps(tank_payload(tank, self.cfg.tank))
+        if tank_state != self._last_tank:
+            self._publish(self.tank_topic, tank_state, retain=True)
+            self._last_tank = tank_state
+
+        dhw_temp = dhw_temperature(tank, self.cfg)
         was_heating = self.controller.heating
-        decision = self.controller.step(now, tank_temp if fresh else None, slots)
+        decision = self.controller.step(now, dhw_temp, slots)
         if decision.heating != was_heating:
             log.info(
                 "%s heating run: %s (tank %s °C)",
                 "Starting" if decision.heating else "Ending",
                 decision.reason,
-                tank_temp,
+                dhw_temp,
             )
         want = desired_settings(decision.heating, self.cfg.dhw, hp)
         self.sender.apply(want, hp, now)
 
-        state = json.dumps(state_payload(decision, want, tank_temp if fresh else None, self.cfg))
+        state = json.dumps(state_payload(decision, want, dhw_temp, self.cfg))
         if state != self._last_state:
             self._publish(self.state_topic, state, retain=True)
             self._last_state = state

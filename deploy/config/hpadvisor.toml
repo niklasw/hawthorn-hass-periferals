@@ -12,9 +12,9 @@ spotprice_schedule = "spotprice/SE3/schedule"  # from the spotprice-mqtt service
 prefix = "hpadvisor"                           # our own status/state topics
 
 [dhw]
-# Tank temperature to plan on. HeishaMon's DHW_Temp (TOP10), or e.g. a one-wire
-# sensor at the top of the tank published by an ESP32 (plain number in °C).
-tank_temp_topic = "panasonic_heat_pump/main/DHW_Temp"
+# Tank layer to plan hot water on (a name from [[tank.layer]] below): the top,
+# where the upper hot water coil sits.
+tank_layer = "t161"
 
 min_temp = 40.0         # comfort minimum: plan so the tank never drops below this (°C)
 boost_temp = 50.0       # heat to this during the cheapest window (°C)
@@ -31,4 +31,38 @@ use_force_dhw = true    # send SetForceDHW=1 during runs (needed when the tank i
 # HeishaMon (main/DHW_Heat_Delta); this value is used until it has been seen.
 heat_delta_fallback = -5.0
 
-stale_after_minutes = 30.0  # ignore tank temperatures older than this (fail safe: no runs)
+# Accumulator tank and pipe sensors (one-wire DS18B20 via an ESP32, JSON with a
+# "value" field). Positions: hpadvisor/README-tank-sensors.md. Readings outside
+# -40..110 °C (a dropout reads -127) are dropped.
+[tank]
+volume_l = 750.0
+height_cm = 180.0         # water column height (a guess), for the stored-energy estimate
+energy_ref_temp = 30.0    # stored energy in hpadvisor/tank/state counts heat above this (°C)
+stale_after_minutes = 15.0  # a sensor silent for longer counts as missing (fail safe: no runs)
+
+# Bottom to top. Each layer stands for the tank slice halfway to its neighbours.
+[[tank.layer]]
+name = "t030"             # just above the heat pump and radiator return lines
+height_cm = 30.0
+topic = "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"
+
+[[tank.layer]]
+name = "t095"
+height_cm = 95.0
+topic = "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22"
+
+[[tank.layer]]
+name = "t130"             # the radiator shunt's hot inlet
+height_cm = 130.0
+topic = "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A"
+
+[[tank.layer]]
+name = "t161"             # top: the upper hot water coil
+height_cm = 161.0
+topic = "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"
+
+[tank.pipes]
+radiator_supply = "sensors/T/esp32/2/28:63:CA:62:54:22:08:FB"
+radiator_return = "sensors/T/esp32/2/28:17:4E:8A:54:22:08:3E"
+heatpump_supply = "sensors/T/esp32/2/28:FF:64:1F:5B:CB:F5:82"  # tank side, ~10 m from the heat pump
+heatpump_return = "sensors/T/esp32/2/28:FF:64:1F:5B:C7:1E:06"
