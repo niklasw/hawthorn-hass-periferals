@@ -29,6 +29,12 @@ peak time, and ``total``: what a kWh costs, VAT included::
 
 ``spotprice/SE3/now_total``
     The current total price in öre/kWh incl. VAT. Empty when no tariff covers now.
+
+``spotprice/SE3/now_rank``
+    Where the current slot stands among today's slots sorted by price: 0 is the
+    cheapest, 95 the dearest (92 or 100 slots on DST days). Ranked on the total
+    price when a tariff is configured, else on spot. Each schedule entry also has
+    a ``rank`` within its own day.
 """
 
 from __future__ import annotations
@@ -66,11 +72,27 @@ class MqttPublish(Protocol):
     def publish(self, topic: str, payload: str, qos: int, retain: bool) -> Any: ...
 
 
-def price_entry(p: PricePoint, tariffs: Sequence[Tariff]) -> dict[str, Any]:
+def day_ranks(day: DayPrices, tariffs: Sequence[Tariff] = ()) -> dict[datetime, int]:
+    """Rank of each slot within its day: 0 is the cheapest, ties go to the earlier slot.
+
+    Ranked on the total price when a tariff covers the slot (what a kWh really costs),
+    else on spot.
+    """
+
+    def value(p: PricePoint) -> float:
+        c = cost(tariffs, p.start, p.ore_per_kwh)
+        return c.total if c else p.ore_per_kwh
+
+    ordered = sorted(day.points, key=lambda p: (value(p), p.start))
+    return {p.start: rank for rank, p in enumerate(ordered)}
+
+
+def price_entry(p: PricePoint, tariffs: Sequence[Tariff], rank: int) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "start": p.start.astimezone(LOCAL_TZ).isoformat(),
         "end": p.end.astimezone(LOCAL_TZ).isoformat(),
         "price": round(p.ore_per_kwh, 3),
+        "rank": rank,
     }
     if c := cost(tariffs, p.start, p.ore_per_kwh):
         entry |= {
@@ -86,17 +108,31 @@ def price_entry(p: PricePoint, tariffs: Sequence[Tariff]) -> dict[str, Any]:
 def schedule_payload(
     days: Sequence[DayPrices], area: str, tariffs: Sequence[Tariff] = ()
 ) -> dict[str, Any]:
-    """``price`` is spot, ``total`` includes transfer, tax, fee and VAT (all öre/kWh)."""
+    """``price`` is spot, ``total`` includes transfer, tax, fee and VAT (all öre/kWh).
+
+    ``rank`` orders the slots of each day from cheapest (0), see `day_ranks`.
+    """
+    prices = []
+    for d in days:
+        ranks = day_ranks(d, tariffs)
+        prices += [price_entry(p, tariffs, ranks[p.start]) for p in d.points]
     return {
         "area": area,
         "unit": "öre/kWh",
         "sources": {d.day.isoformat(): d.source for d in days},
-        "prices": [price_entry(p, tariffs) for d in days for p in d.points],
+        "prices": prices,
     }
 
 
 def current_point(days: Sequence[DayPrices], now: datetime) -> PricePoint | None:
     return next((p for d in days for p in d.points if p.start <= now < p.end), None)
+
+
+def current_rank(
+    days: Sequence[DayPrices], point: PricePoint, tariffs: Sequence[Tariff] = ()
+) -> int | None:
+    day = next((d for d in days if point in d.points), None)
+    return day_ranks(day, tariffs)[point.start] if day else None
 
 
 def seconds_to_next_slot(now: datetime) -> float:
@@ -135,6 +171,8 @@ class Publisher:
         self._publish("schedule", json.dumps(payload, ensure_ascii=False))
         point = current_point(days, now)
         self._publish("now", f"{point.ore_per_kwh:.3f}" if point else "")
+        rank = current_rank(days, point, self.settings.tariffs) if point else None
+        self._publish("now_rank", "" if rank is None else str(rank))
         if self.settings.tariffs:
             c = cost(self.settings.tariffs, point.start, point.ore_per_kwh) if point else None
             self._publish("now_total", f"{c.total:.3f}" if c else "")

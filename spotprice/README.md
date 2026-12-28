@@ -19,6 +19,7 @@ latest values the moment they connect:
 | `spotprice/SE3/schedule` | JSON: all known prices from today 00:00 (plus tomorrow once published) |
 | `spotprice/SE3/now` | Current spot price, plain number in öre/kWh, updated every 15 minutes |
 | `spotprice/SE3/now_total` | Current total price incl. transfer, tax, fee and VAT (only with a tariff) |
+| `spotprice/SE3/now_rank` | Current slot's place among today's slots by price: 0 = cheapest … 95 = dearest |
 | `spotprice/SE3/status` | `online` / `offline` (MQTT last will: set by the broker if the service dies) |
 
 ```json
@@ -37,6 +38,12 @@ are öre/kWh excluding VAT, except `total`, which includes it:
 
 `total = (price + transfer + tax + fee) × (1 + vat)`. `price` stays spot only, so older
 subscribers keep working.
+
+Every slot also has a `rank` within its own day: 0 for the cheapest, 95 for the dearest
+(92 or 100 slots on DST days), ties going to the earlier slot. It ranks on `total` when a tariff
+covers the slot, else on spot, so a 22:00 slot with a low transfer fee can rank well below
+a 21:45 slot with the same spot price. Use `now_rank` for "only run in the cheapest N
+quarters of the day", e.g. car charging.
 
 ## Configuration
 

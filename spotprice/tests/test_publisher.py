@@ -5,6 +5,7 @@ from spotprice import DayPrices, PricePoint, Settings, SpotPriceClient, Tariff
 from spotprice.publisher import (
     Publisher,
     current_point,
+    day_ranks,
     schedule_payload,
     seconds_to_next_slot,
 )
@@ -48,6 +49,7 @@ def test_schedule_payload_uses_local_time() -> None:
         "start": "2026-10-17T00:00:00+02:00",
         "end": "2026-10-17T00:15:00+02:00",
         "price": 60.0,
+        "rank": 0,
     }
 
 
@@ -69,23 +71,28 @@ def test_publishes_only_changes_until_forget() -> None:
 
     publisher.tick(START)
     publisher.tick(START + timedelta(minutes=1))  # nothing changed
-    assert [t for t, _ in mqtt.published] == ["spotprice/SE3/schedule", "spotprice/SE3/now"]
+    assert [t for t, _ in mqtt.published] == [
+        "spotprice/SE3/schedule",
+        "spotprice/SE3/now",
+        "spotprice/SE3/now_rank",
+    ]
     assert json.loads(mqtt.published[0][1])["area"] == "SE3"
     assert mqtt.published[1][1] == "60.000"
+    assert mqtt.published[2][1] == "0"
 
-    publisher.tick(START + QUARTER)  # new slot: only the current price changes
-    assert mqtt.published[-1] == ("spotprice/SE3/now", "61.000")
-    assert len(mqtt.published) == 3
+    publisher.tick(START + QUARTER)  # new slot: only the current price and rank change
+    assert mqtt.published[-2:] == [("spotprice/SE3/now", "61.000"), ("spotprice/SE3/now_rank", "1")]
+    assert len(mqtt.published) == 5
 
     publisher.forget()
     publisher.tick(START + QUARTER)
-    assert len(mqtt.published) == 5
+    assert len(mqtt.published) == 8
 
 
 def test_now_cleared_without_prices() -> None:
     mqtt = FakeMqtt()
     Publisher(mqtt, FakePrices([]), Settings()).tick(START)
-    assert mqtt.published[-1] == ("spotprice/SE3/now", "")
+    assert mqtt.published[-2:] == [("spotprice/SE3/now", ""), ("spotprice/SE3/now_rank", "")]
 
 
 TARIFF = Tariff(date(2026, 1, 1), transfer_peak=80.0, transfer_low=32.0, energy_tax=36.0)
@@ -108,3 +115,24 @@ def test_publishes_now_total_with_tariff() -> None:
     mqtt = FakeMqtt()
     Publisher(mqtt, FakePrices(DAYS), Settings(tariffs=(TARIFF,))).tick(START)
     assert mqtt.published[-1] == ("spotprice/SE3/now_total", "160.000")
+
+
+def test_rank_uses_total_price() -> None:
+    # Monday 2027-01-04 05:30-06:30 Stockholm: spot drops at 06:00, but peak transfer starts.
+    start = datetime(2027, 1, 4, 4, 30, tzinfo=UTC)
+    spots = [50.0, 50.0, 40.0, 40.0, 60.0]
+    day = DayPrices(
+        date(2027, 1, 4),
+        "SE3",
+        "nordpool",
+        [
+            PricePoint(start + i * QUARTER, start + (i + 1) * QUARTER, p)
+            for i, p in enumerate(spots)
+        ],
+    )
+    by_spot = day_ranks(day)
+    assert [by_spot[p.start] for p in day.points] == [2, 3, 0, 1, 4]
+    by_total = day_ranks(day, (TARIFF,))  # 32 öre before 06:00, 80 after
+    assert [by_total[p.start] for p in day.points] == [0, 1, 2, 3, 4]
+    entries = schedule_payload([day], "SE3", (TARIFF,))["prices"]
+    assert [e["rank"] for e in entries] == [0, 1, 2, 3, 4]
