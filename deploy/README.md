@@ -20,7 +20,15 @@ peripherals/
 | `hpadvisor` | `hpadvisor` | `config/hpadvisor.toml` (`dry_run = true` until you trust it) |
 
 The containers use the host's network, so they reach mosquitto (a system service on the
-Pi) at `localhost:1883`, just like a program started on the Pi itself.
+Pi) at `localhost:1883`, just like a program started on the Pi itself. For that, mosquitto's
+config needs a localhost listener next to the LAN one:
+
+```conf
+listener 1883 <the Pi's LAN IP>    # HeishaMon, ESP32s, Home Assistant
+listener 1883 127.0.0.1            # programs on the Pi, incl. these containers
+```
+
+Or set `MQTT_HOST` in `.env` to the broker's address instead.
 
 ## Cheat sheet (run in `deploy/`)
 
@@ -71,7 +79,8 @@ Logs are rotated (3 × 10 MB per container), so they can't fill the SD card.
 
 - **A container keeps restarting**: run `docker compose logs --tail 50 <app>`. "Bad config" means
   a typo in `config/*.toml`. The error names the option.
-- **Connection refused** in the logs: check mosquitto with `systemctl status mosquitto`.
+- **Connection refused** in the logs: check `systemctl status mosquitto`, and that its config
+  still has the `listener 1883 127.0.0.1` line (see above).
 - **No prices**: spotprice caches fetched prices in the `spotprice-cache` volume. To fetch again
   from scratch: `docker compose down && docker volume rm peripherals_spotprice-cache && docker compose up -d`.
 - **Test the image without the Pi**: `podman build -t peripherals .` in the repo root also works on
