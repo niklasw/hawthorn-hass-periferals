@@ -1,12 +1,13 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hpadvisor.config import Config
 from hpadvisor.prices import parse_schedule
-from hpadvisor.service import Service
+from hpadvisor.service import Service, best_outdoor
 
 TOP = "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"  # default t161 layer
 
@@ -34,7 +35,10 @@ def schedule(start: datetime, prices: list[float]) -> str:
 
 
 @pytest.fixture
-def service(monkeypatch: pytest.MonkeyPatch) -> tuple[Service, list[tuple[str, str]]]:
+def service(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[Service, list[tuple[str, str]]]:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))  # learned values go here
     svc = Service(Config(dry_run=False))
     published: list[tuple[str, str]] = []
 
@@ -45,44 +49,77 @@ def service(monkeypatch: pytest.MonkeyPatch) -> tuple[Service, list[tuple[str, s
     return svc, published
 
 
-def test_tick_starts_run_in_cheap_slot(service: tuple[Service, list[tuple[str, str]]]) -> None:
+LAYERS = {
+    "t030": "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8",
+    "t095": "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A",
+    "t130": "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22",
+    "t161": TOP,
+}
+
+
+def feed_tank(svc: Service, t030: float, t095: float, t130: float, t161: float) -> None:
+    for name, temp in zip(LAYERS, (t030, t095, t130, t161), strict=True):
+        svc._handle(LAYERS[name], w1(temp), retained=False)
+
+
+def commands(published: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(t.split("/")[-1], p) for t, p in published if "/commands/" in t]
+
+
+def test_tick_runs_when_cheap_and_needed(service: tuple[Service, list[tuple[str, str]]]) -> None:
     svc, published = service
     now = datetime.now(UTC)
     start = now.replace(minute=0, second=0, microsecond=0)
-    svc._handle("spotprice/SE3/schedule", schedule(start, [20] * 48), retained=True)
-    svc._handle(TOP, w1(43), retained=False)
-    svc._handle("panasonic_heat_pump/main/DHW_Heat_Delta", "-5", retained=True)
+    svc._handle("spotprice/SE3/schedule", schedule(start, [20.0] * 8 + [300.0] * 96), retained=True)
+    svc._handle("outdoor/temperature_1h", "0.5", retained=True)
+    for name, value in [
+        ("Heatpump_State", "0"),
+        ("Z1_Heat_Request_Temp", "58"),
+        ("Heating_Mode", "1"),
+    ]:
+        svc._handle(f"panasonic_heat_pump/main/{name}", value, retained=True)
+    feed_tank(svc, 38, 45, 50, 52)
 
     decision = svc.tick(now)
 
-    assert decision.heating
-    commands = [(t, p) for t, p in published if "/commands/" in t]
-    assert commands == [
-        ("panasonic_heat_pump/commands/SetDHWTemp", "50"),
-        ("panasonic_heat_pump/commands/SetForceDHW", "1"),
-    ]
-    state = json.loads(dict(published)["hpadvisor/dhw/state"])
-    assert state["heating"]
-    assert state["tank_temp"] == 43
+    assert decision.on
+    assert decision.reason == "planned run"
+    assert commands(published) == [("SetHeatpump", "1")]
+    state = json.loads(dict(published)["hpadvisor/charge/state"])
+    assert state["on"]
+    assert state["outdoor"] == 0.5
+    assert state["load_kw"] == pytest.approx(4.46, abs=0.01)
+    assert state["runs"][0]["avg_price"] == 20.0
 
 
-def test_stale_tank_temperature_is_ignored(service: tuple[Service, list[tuple[str, str]]]) -> None:
+def test_missing_sensors_leave_it_on(service: tuple[Service, list[tuple[str, str]]]) -> None:
     svc, published = service
-    svc._handle(TOP, w1(35), retained=False)
-    decision = svc.tick(datetime.now(UTC) + timedelta(hours=1))
-    assert not decision.heating
-    assert decision.reason == "no recent tank temperature"
-    assert (
-        "panasonic_heat_pump/commands/SetDHWTemp",
-        "45",
-    ) in published  # idle: HP's own thermostat
+    svc._handle("panasonic_heat_pump/main/Heatpump_State", "1", retained=True)
+    svc._handle(TOP, w1(35), retained=False)  # only one layer
+    decision = svc.tick(datetime.now(UTC))
+    assert decision.on
+    assert "missing" in decision.reason
+    assert ("SetHeatpump", "0") not in commands(published)
+
+
+def test_outdoor_falls_back_to_the_heat_pump(
+    service: tuple[Service, list[tuple[str, str]]],
+) -> None:
+    svc, _ = service
+    svc._handle("outdoor/temperature_1h", "1.5", retained=True)
+    svc._handle("panasonic_heat_pump/main/Outside_Temp", "-1", retained=True)
+    now = datetime.now(UTC)
+    assert best_outdoor(svc.inputs, now) == 1.5
+    assert best_outdoor(svc.inputs, now + timedelta(hours=1)) == -1
+    svc._handle("outdoor/temperature_1h", "", retained=True)  # cleared: unknown
+    assert best_outdoor(svc.inputs, now) == -1
 
 
 def test_boost_topic_ignores_retained(service: tuple[Service, list[tuple[str, str]]]) -> None:
     svc, _ = service
-    svc._handle("hpadvisor/dhw/boost", "1", retained=True)
+    svc._handle("hpadvisor/charge/boost", "1", retained=True)
     assert not svc.controller.boost_requested
-    svc._handle("hpadvisor/dhw/boost", "1", retained=False)
+    svc._handle("hpadvisor/charge/boost", "1", retained=False)
     assert svc.controller.boost_requested
 
 
@@ -92,9 +129,11 @@ def test_bad_payloads_are_rejected(service: tuple[Service, list[tuple[str, str]]
         svc._handle(TOP, w1("n/a"), retained=False)
     with pytest.raises(ValueError):
         svc._handle("spotprice/SE3/schedule", "{}", retained=True)
+    with pytest.raises(ValueError):
+        svc._handle("outdoor/temperature_1h", "warm", retained=True)
 
 
-def test_shutdown_mid_run_restores_idle(
+def test_shutdown_switches_the_heat_pump_on(
     service: tuple[Service, list[tuple[str, str]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     svc, published = service
@@ -108,15 +147,21 @@ def test_shutdown_mid_run_restores_idle(
         return Info()
 
     monkeypatch.setattr(svc.client, "publish", publish)
-    svc._handle(TOP, w1(39), retained=False)
-    assert svc.tick(datetime.now(UTC)).heating
+    for name, value in [
+        ("Heatpump_State", "1"),
+        ("Z1_Heat_Request_Temp", "58"),
+        ("Heating_Mode", "1"),
+    ]:
+        svc._handle(f"panasonic_heat_pump/main/{name}", value, retained=True)
+    svc._handle("outdoor/temperature_1h", "10", retained=True)
+    feed_tank(svc, 55, 55, 55, 55)  # full, mild: off
+    assert not svc.tick(datetime.now(UTC)).on
     published.clear()
 
     svc.shutdown()
 
     assert published == [
-        ("panasonic_heat_pump/commands/SetDHWTemp", "45"),
-        ("panasonic_heat_pump/commands/SetForceDHW", "0"),
+        ("panasonic_heat_pump/commands/SetHeatpump", "1"),
         ("hpadvisor/status", "offline"),
     ]
 
@@ -147,8 +192,7 @@ def test_tank_state_and_dropouts(service: tuple[Service, list[tuple[str, str]]])
     svc._handle(TOP, w1(52.0), retained=False)
     with pytest.raises(ValueError):  # dropout: the last good reading stays
         svc._handle(TOP, w1(-127), retained=False)
-    decision = svc.tick(datetime.now(UTC))
-    assert decision.reason != "no recent tank temperature"
+    svc.tick(datetime.now(UTC))
     tank = json.loads(next(p for t, p in published if t == "hpadvisor/tank/state"))
     assert tank["layers"][-1] == {"name": "t161", "height_cm": 161.0, "temp": 52.0}
     assert tank["layers"][0]["temp"] is None

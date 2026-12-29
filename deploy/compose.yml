@@ -36,6 +36,9 @@ services:
     container_name: hpadvisor
     # dry_run is set in config/hpadvisor.toml
     command: ["hpadvisor", "--config", "/config/hpadvisor.toml"]
+    volumes:
+      - ./config:/config:ro
+      - hpadvisor-cache:/cache    # learned heat pump output and house demand
 
   outdoor:
     <<: *app
@@ -45,3 +48,4 @@ services:
 
 volumes:
   spotprice-cache:
+  hpadvisor-cache:

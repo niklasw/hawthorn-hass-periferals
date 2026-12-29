@@ -9,7 +9,8 @@ as missing.
 The tank is stratified: hot at the top, cool at the bottom. ``layers`` lists its
 sensors with their height above the floor; each stands for the slice of the tank
 from halfway to the sensor below up to halfway to the sensor above, which gives
-a rough stored energy relative to ``energy_ref_temp``.
+a rough stored energy relative to ``energy_ref_temp``. A layer's ``offset`` is
+added to its readings, e.g. +1 K for a sensor clamped outside the tank wall.
 """
 
 from __future__ import annotations
@@ -31,13 +32,14 @@ class Layer:
     name: str
     height_cm: float
     topic: str
+    offset: float = 0.0  # K added to every reading (a sensor outside the wall reads low)
 
 
 # Positions from hpadvisor/README-tank-sensors.md.
 DEFAULT_LAYERS = (
     Layer("t030", 30, "sensors/T/esp32/2/28:FF:64:1F:5B:C6:70:B8"),  # just above the return lines
     Layer("t095", 95, "sensors/T/esp32/2/28:FF:64:1F:5B:C5:18:4A"),
-    Layer("t130", 130, "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22"),  # radiator hot inlet (clamped)
+    Layer("t130", 130, "sensors/T/esp32/2/28:F6:A0:92:54:22:09:22", 1.0),  # clamped: reads ~1 K low
     Layer("t161", 161, "sensors/T/esp32/2/28:37:94:8C:54:22:08:62"),  # top DHW coil
 )
 DEFAULT_PIPES = {
@@ -119,21 +121,26 @@ class TankSnapshot:
         return list(self.layers.values())[-1]
 
 
-def _slice_volumes(cfg: TankConfig) -> list[float]:
+def slices(cfg: TankConfig) -> list[tuple[float, float]]:
+    """(bottom, top) in cm of the slice each layer stands for, bottom to top."""
     heights = [layer.height_cm for layer in cfg.layers]
     edges = [0.0, *((a + b) / 2 for a, b in pairwise(heights)), cfg.height_cm]
+    return list(pairwise(edges))
+
+
+def _slice_volumes(cfg: TankConfig) -> list[float]:
     litre_per_cm = cfg.volume_l / cfg.height_cm
-    return [(hi - lo) * litre_per_cm for lo, hi in pairwise(edges)]
+    return [(hi - lo) * litre_per_cm for lo, hi in slices(cfg)]
 
 
 def snapshot(cfg: TankConfig, readings: Mapping[str, Reading], now: datetime) -> TankSnapshot:
     max_age = timedelta(minutes=cfg.stale_after_minutes)
 
-    def fresh(name: str) -> float | None:
+    def fresh(name: str, offset: float = 0.0) -> float | None:
         r = readings.get(name)
-        return r.temp if r is not None and now - r.at < max_age else None
+        return r.temp + offset if r is not None and now - r.at < max_age else None
 
-    layers = {layer.name: fresh(layer.name) for layer in cfg.layers}
+    layers = {layer.name: fresh(layer.name, layer.offset) for layer in cfg.layers}
     pipes = {name: fresh(name) for name in cfg.pipes}
     temps = list(layers.values())
     energy = None
@@ -164,10 +171,17 @@ def tank_payload(snap: TankSnapshot, cfg: TankConfig) -> dict[str, Any]:
 def layers_from_toml(raw: Sequence[Mapping[str, Any]]) -> tuple[Layer, ...]:
     layers = []
     for item in raw:
-        if unknown := item.keys() - {"name", "height_cm", "topic"}:
+        if unknown := item.keys() - {"name", "height_cm", "topic", "offset"}:
             raise ValueError(f"unknown [[tank.layer]] option(s): {', '.join(sorted(unknown))}")
         try:
-            layers.append(Layer(str(item["name"]), float(item["height_cm"]), str(item["topic"])))
+            layers.append(
+                Layer(
+                    str(item["name"]),
+                    float(item["height_cm"]),
+                    str(item["topic"]),
+                    float(item.get("offset", 0.0)),
+                )
+            )
         except KeyError as e:
             raise ValueError(f"[[tank.layer]] needs {e.args[0]}") from e
     return tuple(layers)

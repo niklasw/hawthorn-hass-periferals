@@ -53,13 +53,20 @@ def test_snapshot_marks_stale_sensors_missing() -> None:
     assert snap.energy_kwh is None  # needs every layer
 
 
+def test_layer_offset_is_added() -> None:
+    readings = {"t130": Reading(53.6, NOW)}  # clamped outside: reads ~1 K low
+    assert snapshot(CFG, readings, NOW).layers["t130"] == pytest.approx(54.6)
+
+
 def test_stored_energy() -> None:
     readings = {name: Reading(40.0, NOW) for name in ("t030", "t095", "t130", "t161")}
     snap = snapshot(CFG, readings, NOW)
-    # whole tank 10 K above the 30 °C reference: 750 l * 10 K * 4.186 kJ/(kg K)
-    assert snap.energy_kwh == pytest.approx(750 * 10 * 4.186 / 3600)
+    # whole tank 10 K above the 30 °C reference: 750 l * 10 K * 4.186 kJ/(kg K), plus
+    # t130's +1 K offset over its slice (112.5-145.5 cm)
+    t130_litres = 33 * 750 / 180
+    assert snap.energy_kwh == pytest.approx((750 * 10 + t130_litres) * 4.186 / 3600)
     payload = tank_payload(snap, CFG)
-    assert payload["energy_kwh"] == 8.7
+    assert payload["energy_kwh"] == 8.9
     assert [layer["height_cm"] for layer in payload["layers"]] == [30, 95, 130, 161]
 
 
@@ -75,8 +82,9 @@ def test_config_tank_section(tmp_path: Path) -> None:
     path = tmp_path / "c.toml"
     path.write_text(
         """
-[dhw]
-tank_layer = "top"
+[charge]
+dhw_layer = "top"
+radiator_layer = "bottom"
 [tank]
 stale_after_minutes = 5
 [[tank.layer]]
@@ -96,7 +104,7 @@ radiator_supply = "t/rs"
     assert cfg.tank.topics == {"t/bottom": "bottom", "t/top": "top", "t/rs": "radiator_supply"}
     assert cfg.tank.stale_after_minutes == 5
 
-    path.write_text('[dhw]\ntank_layer = "nope"\n')
+    path.write_text('[charge]\ndhw_layer = "nope"\n')
     with pytest.raises(ValueError, match="nope"):
         Config.load(path)
     path.write_text('[[tank.layer]]\nname = "x"\nheight_cm = 10\n')

@@ -1,6 +1,14 @@
 """HeishaMon MQTT interface (https://github.com/Egyras/HeishaMon/blob/master/MQTT-Topics.md).
 
 State is read from ``<base>/main/<Topic>``, commands go to ``<base>/commands/<Command>``.
+hpadvisor uses two commands:
+
+``SetHeatpump`` 1/0
+    The whole unit on or off. Off stops the circulation pump too, which keeps the
+    tank stratified between runs (in fixed outlet mode the pump otherwise keeps
+    circulating ~13 l/min while the compressor idles, mixing the tank).
+``SetZ1HeatRequestTemperature``
+    In fixed outlet ("direct") mode: the outlet temperature, ``charge_target``.
 """
 
 from __future__ import annotations
@@ -10,91 +18,65 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from hpadvisor.config import DhwConfig
-
 log = logging.getLogger(__name__)
-
-# main/Operating_Mode_State values that include DHW (TOP4).
-DHW_MODES = frozenset({3, 4, 5, 6, 8})
-DHW_TEMP_RANGE = (40, 75)  # accepted by SetDHWTemp
 
 # State topics we follow, relative to <base>/main/.
 STATE_TOPICS = (
-    "DHW_Target_Temp",
-    "Force_DHW_State",
+    "Heatpump_State",
+    "Z1_Heat_Request_Temp",
+    "Main_Inlet_Temp",
+    "Outside_Temp",
+    "Heating_Mode",
     "Operating_Mode_State",
-    "Sterilization_State",
-    "DHW_Heat_Delta",
+    "Pump_Flow",
+    "Main_Outlet_Temp",
+    "Compressor_Freq",
 )
+DIRECT_HEATING_MODE = 1  # Heating_Mode: 0 = weather compensation curve, 1 = direct (fixed)
 
 
 @dataclass(slots=True)
 class HeatPumpState:
     """Latest values reported by HeishaMon (None until first seen)."""
 
-    dhw_target_temp: float | None = None
-    force_dhw: bool | None = None
+    on: bool | None = None
+    z1_request: float | None = None
+    inlet_temp: float | None = None
+    outside_temp: float | None = None
+    heating_mode: int | None = None
     operating_mode: int | None = None
-    sterilization: bool | None = None
-    dhw_heat_delta: float | None = None
+    flow_lpm: float | None = None
+    outlet_temp: float | None = None
+    compressor_hz: float | None = None
 
     def update(self, name: str, payload: str) -> None:
         value = float(payload)
         match name:
-            case "DHW_Target_Temp":
-                self.dhw_target_temp = value
-            case "Force_DHW_State":
-                self.force_dhw = value == 1
+            case "Heatpump_State":
+                self.on = value == 1
+            case "Z1_Heat_Request_Temp":
+                self.z1_request = value
+            case "Main_Inlet_Temp":
+                self.inlet_temp = value
+            case "Outside_Temp":
+                self.outside_temp = value
+            case "Heating_Mode":
+                self.heating_mode = int(value)
             case "Operating_Mode_State":
                 self.operating_mode = int(value)
-            case "Sterilization_State":
-                self.sterilization = value == 1
-            case "DHW_Heat_Delta":
-                self.dhw_heat_delta = value
-
-    @property
-    def dhw_enabled(self) -> bool | None:
-        return None if self.operating_mode is None else self.operating_mode in DHW_MODES
-
-
-@dataclass(frozen=True, slots=True)
-class DhwSettings:
-    target_temp: int
-    force: bool
-
-
-def idle_target(cfg: DhwConfig, heat_delta: float | None) -> int:
-    """DHW target that makes the heat pump itself reheat at ``min_temp``.
-
-    The heat pump starts heating when the tank drops below target + DHW_Heat_Delta
-    (a negative number), so target = min_temp - delta. This is the safety net
-    if the advisor stops: the tank never goes much below ``min_temp``.
-    """
-    delta = heat_delta if heat_delta is not None else cfg.heat_delta_fallback
-    target = round(cfg.min_temp - delta)
-    lo, hi = DHW_TEMP_RANGE
-    if target > cfg.boost_temp:
-        log.warning(
-            "min_temp %.0f with DHW_Heat_Delta %.0f gives idle target %d above boost_temp; "
-            "consider a smaller delta (SetDHWHeatDelta)",
-            cfg.min_temp,
-            delta,
-            target,
-        )
-    return max(lo, min(target, hi, round(cfg.boost_temp)))
-
-
-def desired_settings(heating: bool, cfg: DhwConfig, hp: HeatPumpState) -> DhwSettings:
-    if heating:
-        return DhwSettings(target_temp=round(cfg.boost_temp), force=cfg.use_force_dhw)
-    return DhwSettings(target_temp=idle_target(cfg, hp.dhw_heat_delta), force=False)
+            case "Pump_Flow":
+                self.flow_lpm = value
+            case "Main_Outlet_Temp":
+                self.outlet_temp = value
+            case "Compressor_Freq":
+                self.compressor_hz = value
 
 
 Publish = Callable[[str, str], None]
 
 
 class CommandSender:
-    """Sends DHW commands on change, and re-sends if the heat pump disagrees.
+    """Sends commands on change, and re-sends if the heat pump disagrees.
 
     A command is repeated at most every ``reassert_after`` while HeishaMon
     reports a different value (lost command, or changed on the panel).
@@ -113,12 +95,16 @@ class CommandSender:
         self.dry_run = dry_run
         self.reassert_after = reassert_after
         self._sent: dict[str, tuple[str, datetime]] = {}
+        self._warned_mode = False
 
     def _send(self, command: str, value: str, reported: str | None, now: datetime) -> bool:
         last = self._sent.get(command)
+        if reported == value and (last is None or last[0] == value):
+            self._sent.setdefault(command, (value, now))
+            return False  # already so
         if last and last[0] == value:
-            if reported is None or reported == value or now - last[1] < self.reassert_after:
-                return False
+            if self.dry_run or reported is None or now - last[1] < self.reassert_after:
+                return False  # (a dry run never changes what the heat pump reports)
             log.warning("Heat pump reports %s=%s, re-sending %s", command, reported, value)
         topic = f"{self.base_topic}/commands/{command}"
         if self.dry_run:
@@ -129,20 +115,24 @@ class CommandSender:
         self._sent[command] = (value, now)
         return True
 
-    def apply(self, want: DhwSettings, hp: HeatPumpState, now: datetime) -> list[str]:
-        """Bring the heat pump to ``want``; returns the commands sent."""
-        if hp.sterilization:
-            log.info("Sterilisation running, not touching DHW settings")
-            return []
-        sent = []
-        reported_temp = None if hp.dhw_target_temp is None else str(round(hp.dhw_target_temp))
-        if self._send("SetDHWTemp", str(want.target_temp), reported_temp, now):
-            sent.append(f"SetDHWTemp={want.target_temp}")
-        if want.force and hp.dhw_enabled is False:
+    def apply(self, on: bool, target: float, hp: HeatPumpState, now: datetime) -> list[str]:
+        """Bring the heat pump to ``on`` with outlet ``target``; returns the commands sent."""
+        mode = hp.heating_mode
+        if mode is not None and mode != DIRECT_HEATING_MODE and not self._warned_mode:
             log.warning(
-                "Operating mode %s has no DHW; SetForceDHW would do nothing", hp.operating_mode
+                "Heating_Mode is %s, not direct (fixed outlet): the outlet target is a "
+                "curve shift there, so only SetHeatpump is sent",
+                hp.heating_mode,
             )
-        reported_force = None if hp.force_dhw is None else str(int(hp.force_dhw))
-        if self._send("SetForceDHW", str(int(want.force)), reported_force, now):
-            sent.append(f"SetForceDHW={int(want.force)}")
+            self._warned_mode = True
+        sent = []
+        want = str(int(on))
+        reported = None if hp.on is None else str(int(hp.on))
+        if self._send("SetHeatpump", want, reported, now):
+            sent.append(f"SetHeatpump={want}")
+        if hp.heating_mode in (None, DIRECT_HEATING_MODE):
+            want = str(round(target))
+            reported = None if hp.z1_request is None else str(round(hp.z1_request))
+            if self._send("SetZ1HeatRequestTemperature", want, reported, now):
+                sent.append(f"SetZ1HeatRequestTemperature={want}")
         return sent

@@ -8,7 +8,7 @@ one module per directory.
 
 | Module | Purpose |
 | --- | --- |
-| [`hpadvisor/`](hpadvisor/) | Heat pump advisor: schedules hot water in cheap hours via HeishaMon (dry-run by default) |
+| [`hpadvisor/`](hpadvisor/) | Heat pump control: switches the heat pump on in cheap hours to charge the tank, off in between, via HeishaMon (dry-run by default) |
 | [`outdoor/`](outdoor/) | Outdoor temperature from three nearby temperatur.nu stations, best two of three, published on MQTT |
 | [`spotprice/`](spotprice/) | Day-ahead spot prices from Nord Pool and elprisetjustnu.se, plus grid tariff, tax and VAT, published on MQTT (`spotprice-mqtt`) |
 
