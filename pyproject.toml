@@ -5,6 +5,7 @@
 members = [
     "spotprice",
     "hpadvisor",
+    "outdoor",
 ]
 
 [dependency-groups]

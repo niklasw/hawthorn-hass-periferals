@@ -37,5 +37,11 @@ services:
     # dry_run is set in config/hpadvisor.toml
     command: ["hpadvisor", "--config", "/config/hpadvisor.toml"]
 
+  outdoor:
+    <<: *app
+    container_name: outdoor
+    # temperatur.nu client id: OUTDOOR_CLI in .env
+    command: ["outdoor", "--config", "/config/outdoor.toml"]
+
 volumes:
   spotprice-cache:

@@ -1,0 +1,19 @@
+# outdoor config: every option with its default. Use with --config or $OUTDOOR_CONFIG.
+
+# temperatur.nu station ids (the last part of the station's URL on temperatur.nu).
+# Fetched in one request. With three or more, the two that agree best are averaged.
+stations = ["ormkarr", "hokarangen", "vistaberg"]
+
+# Identifies this client to temperatur.nu, which asks for an e-mail address so they
+# can reach you before blocking. In a public repo, set OUTDOOR_CLI in .env instead.
+# cli = "hawthorn-peripherals"
+
+interval_minutes = 10   # how often to fetch; at least 5 (temperatur.nu's rule)
+max_spread = 3.0        # K: two stations further apart than this don't confirm each other
+max_age_minutes = 30    # ignore a station whose last reading is older
+hold_minutes = 60       # keep the last value this long without a usable station, then clear
+# topic_prefix = "outdoor"
+
+# [mqtt]               # usually from the environment: MQTT_HOST, MQTT_PORT, ...
+# host = "localhost"
+# port = 1883

@@ -1,0 +1,7 @@
+# outdoor config as deployed on the Pi (see ../../outdoor/outdoor.example.toml).
+# The broker comes from compose.yml (MQTT_HOST=localhost) and .env; so does the
+# temperatur.nu client id (OUTDOOR_CLI in .env, e.g. your e-mail address).
+
+stations = ["ormkarr", "hokarangen", "vistaberg"]
+interval_minutes = 10   # at least 5: temperatur.nu blocks clients that ask more often
+max_spread = 3.0

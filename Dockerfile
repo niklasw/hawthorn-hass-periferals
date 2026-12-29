@@ -18,14 +18,17 @@ WORKDIR /src
 COPY pyproject.toml uv.lock ./
 COPY spotprice/pyproject.toml spotprice/README.md spotprice/
 COPY hpadvisor/pyproject.toml hpadvisor/README.md hpadvisor/
+COPY outdoor/pyproject.toml outdoor/README.md outdoor/
 RUN uv sync --frozen --no-dev --all-packages --no-install-workspace
 
 COPY spotprice/src spotprice/src
 COPY hpadvisor/src hpadvisor/src
+COPY outdoor/src outdoor/src
 RUN uv sync --frozen --no-dev --all-packages --no-editable \
     && python -c "import zoneinfo; zoneinfo.ZoneInfo('Europe/Stockholm')"
 
-# Run unprivileged; /cache holds spotprice's fetched prices (a volume in compose).
+# Run unprivileged; /cache holds spotprice's fetched prices (a volume in compose)
+# and outdoor's last request time.
 RUN useradd --uid 1000 --create-home app && mkdir /cache && chown app /cache
 ENV XDG_CACHE_HOME=/cache
 USER app

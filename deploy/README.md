@@ -10,7 +10,7 @@ peripherals/
 └── deploy/
     ├── compose.yml     one container per app, all from that image
     ├── config/         the live config of each app (in git)
-    ├── .env            broker login, if any (NOT in git, see .env.example)
+    ├── .env            broker login, temperatur.nu client id (NOT in git, see .env.example)
     └── README.md       this file
 ```
 
@@ -18,6 +18,7 @@ peripherals/
 | --- | --- | --- |
 | `spotprice` | `spotprice-mqtt` | `config/spotprice.toml` (area, grid tariffs) |
 | `hpadvisor` | `hpadvisor` | `config/hpadvisor.toml` (`dry_run = true` until you trust it) |
+| `outdoor` | `outdoor` | `config/outdoor.toml` (temperatur.nu stations); `OUTDOOR_CLI` in `.env` |
 
 The containers use the host's network, so they reach mosquitto (a system service on the
 Pi) at `localhost:1883`, just like a program started on the Pi itself. For that, mosquitto's
@@ -39,7 +40,7 @@ docker compose restart spotprice     # after editing config/*.toml: restart is e
 git pull && docker compose up -d --build   # update to the latest code
 docker compose down                  # stop everything (stays stopped across reboots)
 docker compose up -d                 # start again
-mosquitto_sub -t 'spotprice/#' -t 'hpadvisor/#' -v   # what they publish
+mosquitto_sub -t 'spotprice/#' -t 'hpadvisor/#' -t 'outdoor/#' -v   # what they publish
 ```
 
 The containers come back on their own after a reboot or a crash (`restart: unless-stopped`).
@@ -52,11 +53,11 @@ Logs are rotated (3 × 10 MB per container), so they can't fill the SD card.
    `docker compose version`.
 2. Code: `git clone https://github.com/niklasw/hawthorn-hass-periferals.git ~/peripherals`
    (public repo: no keys needed on the Pi; never commit `.env` or passwords).
-3. Broker login (only if mosquitto requires one):
-   `cp .env.example .env` and fill it in.
+3. `cp .env.example .env` and fill it in: `OUTDOOR_CLI` (your e-mail address, for
+   temperatur.nu), and the broker login if mosquitto requires one.
 4. `cd ~/peripherals/deploy && docker compose up -d --build`. The first build takes a few minutes
    on the Pi; rebuilds after code changes are quick.
-5. Check: `docker compose ps` shows both containers up, and `mosquitto_sub -t '+/status' -t '+/+/status' -v`
+5. Check: `docker compose ps` shows all containers up, and `mosquitto_sub -t '+/status' -t '+/+/status' -v`
    shows `online`.
 
 ## Changing things
@@ -83,5 +84,8 @@ Logs are rotated (3 × 10 MB per container), so they can't fill the SD card.
   still has the `listener 1883 127.0.0.1` line (see above).
 - **No prices**: spotprice caches fetched prices in the `spotprice-cache` volume. To fetch again
   from scratch: `docker compose down && docker volume rm peripherals_spotprice-cache && docker compose up -d`.
+- **No outdoor temperature**: `docker compose logs --tail 20 outdoor` shows each station's value.
+  "refuses us" or "blocked" means temperatur.nu blocked the client id; it retries hourly. Don't
+  restart it in a loop: every start is a request.
 - **Test the image without the Pi**: `podman build -t peripherals .` in the repo root also works on
   the dev machine.
