@@ -62,12 +62,12 @@ class ChargeConfig:
     radiator_return_fallback: float = 32.0  # when the radiator return sensor is missing
 
     # The house: heat load = load_kw_per_k * (balance_temp - outdoor), radiators + floor.
-    load_kw_per_k: float = 0.27  # 4.4 kW at ~0.5 °C on 2026-12-29
+    load_kw_per_k: float = 0.19  # 3.4 kW at -0.7 °C, 2026-12-29/30
     balance_temp: float = 17.0
     outdoor_fallback: float = -5.0  # assumed when no outdoor temperature is known
 
     # The heat pump while running.
-    hp_heat_kw: float = 6.0
+    hp_heat_kw: float = 9.0  # net into the tank, with defrosts
     charge_target: float = 58.0  # fixed outlet temperature (SetZ1HeatRequestTemperature)
     full_margin: float = 3.0  # the tank counts as full at charge_target - full_margin
 

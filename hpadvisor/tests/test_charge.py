@@ -17,7 +17,7 @@ from hpadvisor.tank import TankConfig, TankSnapshot
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)  # 13:00 local
 QUARTER = timedelta(minutes=15)
-CFG = ChargeConfig()
+CFG = ChargeConfig(hp_heat_kw=6.0, load_kw_per_k=0.27)  # fixed: the scenarios below assume these
 TANK = TankConfig()  # 750 l, 180 cm, layers at 30/95/130/161 cm
 LITRE_CM = 750 / 180
 KWH = 4.186 / 3600
@@ -46,7 +46,7 @@ def test_radiator_curve_and_load() -> None:
     assert radiator_need(CFG, -15) == 45
     assert radiator_need(CFG, 0) == 37.5
     assert radiator_need(CFG, 20) == 30
-    assert heat_load_kw(CFG, 0.5) == pytest.approx(4.455)  # the 2026-12-29 test
+    assert heat_load_kw(CFG, 0.5) == pytest.approx(4.455)  # 0.27 x 16.5
     assert heat_load_kw(CFG, 25) == 0
 
 

@@ -49,7 +49,7 @@ so a stratified tank gives it colder intake and a better COP (~2.4 instead of ~1
   -15 °C, 30 °C at +15 °C, linear in between. The heat left for them is the water below the draw
   point that is still that warm, counted down to the radiator return temperature
   (`usable_kwh` in `hpadvisor/charge/state`). The house uses it at
-  `load_kw_per_k * (balance_temp - outdoor)`: 4.4 kW at about 0 °C.
+  `load_kw_per_k * (balance_temp - outdoor)`: 3.4 kW at about -1 °C.
 - *Hot water.* The top layer (`dhw_layer`, the upper coil) must stay at or above `dhw_min`
   (48 °C). It cools at `dhw_cooling_rate` while off, and warms at `dhw_heating_rate` during a run.
 
@@ -83,14 +83,14 @@ so the tank is full as far as it can tell, whatever the model says.
 uses the measured values once there's enough data (`[learn]`):
 
 - **Heat pump output**, while the compressor runs: flow x (supply - return) x 4.186, with
-  HeishaMon's `Pump_Flow` and the tank-side pipe sensors.
+  HeishaMon's `Pump_Flow` and the tank-side pipe sensors. Defrosts count as negative output.
 - **House demand**, from the tank's energy balance over hour-long windows: heat delivered minus
   the change in stored heat. It works whether the heat pump runs or not (so also during the dry
   run), and includes the tank's losses and hot water use. If a sensor position is off, the stored
   heat is off by some factor, and the learned demand by the same factor, so the hours the tank
   lasts still come out right.
 
-Both are moving averages (`hp_tau_hours`, `load_tau_hours`), saved in
+Both are plain averages at first, then moving averages (`hp_tau_hours`, `load_tau_hours`), saved in
 `$XDG_CACHE_HOME/hpadvisor/learned.json` (a volume on the Pi), and shown in
 `hpadvisor/charge/state`. To start over, delete that file, or the volume.
 
@@ -131,7 +131,7 @@ sent in direct (fixed outlet) heating mode.
  "outdoor": -0.2, "load_kw": 4.64, "radiator_need": 39.6, "return_temp": 33.9,
  "usable_kwh": 8.9, "full_kwh": 12.9, "top": 54.7, "hours_left": 1.9, "unmet": false,
  "runs": [{"start": "2026-12-29T20:45+01:00", "end": "2026-12-30T01:45+01:00", "avg_price": 149.2}, …],
- "hp_heat_kw": 6.0, "load_kw_per_k": 0.27,
+ "hp_heat_kw": 9.0, "load_kw_per_k": 0.19,
  "learned": {"hp_heat_kw": null, "hp_hours": 0.0, "load_kw_per_k": null, "load_hours": 0.0}}
 ```
 

@@ -28,14 +28,14 @@ radiator_curve = [[-15.0, 45.0], [15.0, 30.0]]  # [outdoor, needed supply] °C, 
 radiator_margin = 2.0
 radiator_return_fallback = 32.0  # °C, when the radiator return sensor is missing
 
-# The house: heat load = load_kw_per_k * (balance_temp - outdoor). 4.4 kW at ~0.5 °C
-# measured 2026-12-29 (stored heat fell 4.2 kWh in an hour with the heat pump off).
-load_kw_per_k = 0.27      # until learned
+# The house: heat load = load_kw_per_k * (balance_temp - outdoor). 3.4 kW at
+# -0.7 °C, measured over two charge cycles 2026-12-29/30.
+load_kw_per_k = 0.19      # until learned
 balance_temp = 17.0
 outdoor_fallback = -5.0   # °C, assumed when no outdoor temperature is known
 
 # The heat pump while running.
-hp_heat_kw = 6.0          # heat output until learned (5-6 kW seen at 34-35 Hz, probably low)
+hp_heat_kw = 9.0          # net output into the tank, with defrosts, until learned
 charge_target = 58.0      # fixed outlet temperature, SetZ1HeatRequestTemperature
 full_margin = 3.0         # the tank counts as full at charge_target - full_margin
 

@@ -88,7 +88,7 @@ def test_tick_runs_when_cheap_and_needed(service: tuple[Service, list[tuple[str,
     state = json.loads(dict(published)["hpadvisor/charge/state"])
     assert state["on"]
     assert state["outdoor"] == 0.5
-    assert state["load_kw"] == pytest.approx(4.46, abs=0.01)
+    assert state["load_kw"] == pytest.approx(3.135, abs=0.01)
     assert state["runs"][0]["avg_price"] == 20.0
 
 
