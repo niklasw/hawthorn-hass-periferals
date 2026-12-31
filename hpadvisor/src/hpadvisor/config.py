@@ -49,7 +49,7 @@ class ChargeConfig:
     # Hot water: the top of the tank, where the upper coil sits.
     dhw_layer: str = "t161"
     dhw_min: float = 48.0
-    dhw_cooling_rate: float = 1.0  # top layer while the heat pump is off: losses + showers
+    dhw_cooling_rate: float = 0.4  # top layer while off; 0.1-0.35 measured 2026-12-29/31
     dhw_heating_rate: float = 3.0  # top layer while it runs
 
     # Radiators: the 4-way shunt draws hot water at radiator_draw_cm. It needs at least
@@ -59,6 +59,7 @@ class ChargeConfig:
     radiator_curve: tuple[tuple[float, float], ...] = ((-15.0, 45.0), (15.0, 30.0))
     """(outdoor, needed supply) points, linear in between and flat outside."""
     radiator_margin: float = 2.0
+    reserve_kwh: float = 0.8  # start with this much left (~15 min): a new run warms up slowly
     radiator_return_fallback: float = 32.0  # when the radiator return sensor is missing
 
     # The house: heat load = load_kw_per_k * (balance_temp - outdoor), radiators + floor.
@@ -71,8 +72,9 @@ class ChargeConfig:
     charge_target: float = 58.0  # fixed outlet temperature (SetZ1HeatRequestTemperature)
     full_margin: float = 3.0  # the tank counts as full at charge_target - full_margin
 
-    restart_below: float = 0.5  # a new run starts once usable heat is below this share of full
-    dhw_restart_margin: float = 2.0  # ... or the top is within this of dhw_min (K)
+    hp_cop: float = 2.4  # heat into the tank / electricity, tank side, over a whole charge
+    cop_loss_per_k: float = 0.01  # more electricity per K the tank gets fuller (hotter intake)
+    start_cost: float = 200.0  # öre per start, for wear and calm: higher gives fewer, longer runs
     min_run_minutes: float = 45.0
     min_off_minutes: float = 45.0
     horizon_hours: float = 24.0
@@ -91,14 +93,15 @@ class ChargeConfig:
             "dhw_cooling_rate",
             "dhw_heating_rate",
             "hp_heat_kw",
+            "hp_cop",
             "load_kw_per_k",
             "horizon_hours",
         )
         for name in positive:
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
-        if not 0 < self.restart_below <= 1:
-            raise ValueError("restart_below is a share of a full tank: 0 < restart_below <= 1")
+        if min(self.start_cost, self.cop_loss_per_k, self.reserve_kwh) < 0:
+            raise ValueError("start_cost, cop_loss_per_k and reserve_kwh can't be negative")
         if self.min_run_minutes < 0 or self.min_off_minutes < 0:
             raise ValueError("min_run_minutes and min_off_minutes can't be negative")
 
@@ -127,8 +130,8 @@ class LearnConfig:
     """Estimates that replace ``hp_heat_kw`` and ``load_kw_per_k``, see ``hpadvisor.learn``."""
 
     enabled: bool = True
-    hp_tau_hours: float = 12.0  # memory of the output average, in compressor hours
-    min_hp_hours: float = 1.0  # compressor hours before the learned output is used
+    hp_tau_hours: float = 12.0  # memory of the output average, in hours of charging
+    min_hp_hours: float = 1.0  # hours of charging before the learned output is used
     load_window_minutes: float = 60.0  # energy balance over windows this long
     load_tau_hours: float = 72.0  # memory of the demand average
     min_load_hours: float = 6.0  # hours of windows before the learned demand is used

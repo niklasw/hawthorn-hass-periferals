@@ -48,41 +48,50 @@ so a stratified tank gives it colder intake and a better COP (~2.4 instead of ~1
   `radiator_need(outdoor) + radiator_margin` there. `radiator_curve` gives the need: 45 °C at
   -15 °C, 30 °C at +15 °C, linear in between. The heat left for them is the water below the draw
   point that is still that warm, counted down to the radiator return temperature
-  (`usable_kwh` in `hpadvisor/charge/state`). The house uses it at
+  (`usable_kwh` in `hpadvisor/charge/state`), minus `reserve_kwh`: a new run takes a while to
+  warm the draw point up again. The house uses it at
   `load_kw_per_k * (balance_temp - outdoor)`: 3.4 kW at about -1 °C.
 - *Hot water.* The top layer (`dhw_layer`, the upper coil) must stay at or above `dhw_min`
   (48 °C). It cools at `dhw_cooling_rate` while off, and warms at `dhw_heating_rate` during a run.
 
-**The plan.** Every tick it simulates the next `horizon_hours` in 15-minute steps: while off
-the stored heat falls by the load, and while running it rises by `hp_heat_kw` minus the load,
-up to a full tank (all at `charge_target - full_margin`). Wherever a need would be broken, it
-switches on the cheapest earlier step that helps, until nothing is broken. Ties go to the
-later step. Two rules keep the runs few and full:
+**The front between the sensors.** While the heat pump is off, the boundary between the hot
+water and the cold radiator return rises through the tank like a front. The sensors only see it
+pass, so hpadvisor works out where it is in between (`front_cm`) from the load, and corrects the
+position and the speed (`front_pace`) at each sensor. On the pauses of 2026-12-29/31 the front
+went at 0.66-0.93 of the speed the load alone gives; it starts from 0.8.
 
-- a run only grows while the tank has room: holding a full tank would just idle the
-  compressor while the pump circulates and mixes the tank;
-- a new run only starts once the usable heat is down to `restart_below` (half) of a full
-  tank, or the top is within `dhw_restart_margin` of `dhw_min`, and at least
-  `min_off_minutes` from other runs.
+**The plan.** Every tick it looks for the cheapest schedule for the next `horizon_hours`, in
+15-minute steps (dynamic programming). It counts
 
-Then runs are stretched to `min_run_minutes`, and gaps shorter than `min_off_minutes` are
-filled. The decision for now is the plan's first step. The minimum
-times also hold against what was actually done: a run continues for its minimum time, and a new
-one waits out the minimum off time, unless a need is already broken.
+- the electricity at each step's price: `hp_heat_kw / hp_cop`, a little more the fuller the
+  tank is (`cop_loss_per_k`);
+- `start_cost` for every start, for wear and calm: higher gives fewer, longer runs;
+- a prohibitive cost for letting a need down;
+- the heat left at the end, worth the average price.
+
+Stored heat falls by the load while off, and rises by `hp_heat_kw` minus the load while on, up to
+a full tank (all at `charge_target - full_margin`). A run that stops before the mixed tank is
+warm enough for the radiators counts as wasted. Runs last at least `min_run_minutes` and pauses
+`min_off_minutes`, also against what was actually done, unless a need is already broken. Hours
+without a price yet are assumed to cost what they did the day before. The decision for now is the
+plan's first step.
 
 If the heat pump can't keep up (its output below the load), it runs whenever allowed
 (`unmet: true` in the state).
 
-**The heat pump's own view of full.** A run also ends, once past its minimum time, when the
-heat pump has been on but its compressor idle for 10 minutes: its inlet is close to the target,
-so the tank is full as far as it can tell, whatever the model says.
+**On, off and full.** `Heatpump_State` tells whether the heat pump runs. The compressor doesn't:
+it stops for a minute or more in every defrost. A run also ends, once past its minimum time,
+when every tank sensor is within 1 K of full.
+
+**Dry run.** Something else switches the heat pump then, so the plan starts from what it really
+does (`heatpump_on` in the state), and `on` is what hpadvisor would do now.
 
 ## Learning
 
 `hp_heat_kw` and `load_kw_per_k` in the config are starting values. hpadvisor measures both and
 uses the measured values once there's enough data (`[learn]`):
 
-- **Heat pump output**, while the compressor runs: flow x (supply - return) x 4.186, with
+- **Heat pump output**, while the heat pump is on and the tank has room: flow x (supply - return) x 4.186, with
   HeishaMon's `Pump_Flow` and the tank-side pipe sensors. Defrosts count as negative output.
 - **House demand**, from the tank's energy balance over hour-long windows: heat delivered minus
   the change in stored heat. It works whether the heat pump runs or not (so also during the dry
@@ -119,7 +128,7 @@ sent in direct (fixed outlet) heating mode.
 | in | `spotprice/SE3/schedule` | price schedule from `spotprice-mqtt` |
 | in | `outdoor/temperature_1h` | outdoor temperature from the `outdoor` service |
 | in | `sensors/T/esp32/2/<address>` | one-wire tank layer and pipe temperatures (`[tank]` in the config) |
-| in | `panasonic_heat_pump/main/{Heatpump_State, Z1_Heat_Request_Temp, Main_Inlet_Temp, Main_Outlet_Temp, Outside_Temp, Heating_Mode, Operating_Mode_State, Pump_Flow, Compressor_Freq}` | heat pump state |
+| in | `panasonic_heat_pump/main/{Heatpump_State, Z1_Heat_Request_Temp, Main_Inlet_Temp, Main_Outlet_Temp, Outside_Temp, Heating_Mode, Operating_Mode_State, Pump_Flow}` | heat pump state |
 | in | `hpadvisor/charge/boost` | publish anything (not retained) to run now, ignoring price |
 | out | `panasonic_heat_pump/commands/SetHeatpump`, `.../SetZ1HeatRequestTemperature` | only when not in dry-run |
 | out | `hpadvisor/charge/state` | retained JSON: decision, reason, the model's numbers, planned runs |
@@ -132,6 +141,7 @@ sent in direct (fixed outlet) heating mode.
  "usable_kwh": 8.9, "full_kwh": 12.9, "top": 54.7, "hours_left": 1.9, "unmet": false,
  "runs": [{"start": "2026-12-29T20:45+01:00", "end": "2026-12-30T01:45+01:00", "avg_price": 149.2}, …],
  "hp_heat_kw": 9.0, "load_kw_per_k": 0.19,
+ "heatpump_on": false, "front_cm": 48, "front_pace": 0.8,
  "learned": {"hp_heat_kw": null, "hp_hours": 0.0, "load_kw_per_k": null, "load_hours": 0.0}}
 ```
 
@@ -163,5 +173,5 @@ statistics:
 - `radiator_curve`: the radiator supply temperature (`radiator_supply`) the shunt settles on
   at different outdoor temperatures.
 - `dhw_cooling_rate`: the top layer's fall while off (0.1 K/h without showers on 2026-12-29).
-- `restart_below`: lower means fewer, longer runs; higher keeps more heat in reserve.
+- `start_cost`: higher means fewer, longer runs. `reserve_kwh`: higher starts earlier.
 - `balance_temp`: the outdoor temperature where the house needs no heat.

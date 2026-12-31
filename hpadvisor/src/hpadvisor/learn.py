@@ -3,10 +3,12 @@
 The config's ``hp_heat_kw`` and ``load_kw_per_k`` are first guesses; these
 running estimates replace them once there is enough data (``[learn]``).
 
-**Heat pump output.** Net over a run: flow x (supply - return) x 4.186 kJ/(kg K),
-with HeishaMon's ``Pump_Flow`` and the tank-side pipe sensors (HeishaMon's own
-outlet and inlet temperatures when those are missing). Defrosts take heat back from
-the tank and count as negative output, also while the compressor pauses for them.
+**Heat pump output.** Net over the time the heat pump is switched on:
+flow x (supply - return) x 4.186 kJ/(kg K), with HeishaMon's ``Pump_Flow`` and the
+tank-side pipe sensors (HeishaMon's own
+outlet and inlet temperatures when those are missing). The minutes before the
+compressor starts count, and so do defrosts: they take heat back from the tank. Time on
+with a full tank doesn't.
 
 **House demand.** Energy balance of the tank over windows of
 ``load_window_minutes``: demand = heat delivered - change in stored heat. It works
@@ -39,7 +41,6 @@ log = logging.getLogger(__name__)
 KJ_PER_LITRE_KELVIN = 4.186
 MIN_FLOW_LPM = 3.0  # below this the pump is off (HeishaMon reads ~0.1 then)
 MAX_GAP = timedelta(minutes=5)  # longer between samples: don't integrate across it
-MAX_PAUSE = timedelta(minutes=10)  # compressor stops shorter than this are part of the run
 FILE_VERSION = 2  # raise when older learned values can't be trusted
 MIN_COLD_K = 3.0  # need balance_temp - outdoor at least this to learn load_kw_per_k
 
@@ -47,7 +48,7 @@ MIN_COLD_K = 3.0  # need balance_temp - outdoor at least this to learn load_kw_p
 @dataclass(slots=True)
 class Estimates:
     hp_heat_kw: float | None = None
-    hp_hours: float = 0.0  # compressor hours behind hp_heat_kw
+    hp_hours: float = 0.0  # hours of charging behind hp_heat_kw
     load_kw_per_k: float | None = None
     load_hours: float = 0.0  # hours of windows behind load_kw_per_k
 
@@ -62,7 +63,7 @@ class Sample:
     flow_lpm: float | None
     supply: float | None  # heat pump supply / return temperatures
     ret: float | None
-    compressor_hz: float | None
+    charging: bool | None  # the heat pump is on and the tank has room
 
 
 def delivered_kw(s: Sample) -> float | None:
@@ -94,7 +95,6 @@ class Learner:
         self.path = path
         self.est = self._load()
         self._last: Sample | None = None
-        self._pause: tuple[float, float] | None = None  # kWh, hours since the compressor stopped
         self._window: tuple[datetime, float] | None = None  # start, stored kWh
         self._in_kwh = 0.0  # delivered during the window
         self._outdoor_sum = 0.0  # outdoor x hours during the window
@@ -116,7 +116,7 @@ class Learner:
     def observe(self, s: Sample) -> None:
         last, self._last = self._last, s
         if last is None or not timedelta(0) < s.at - last.at <= MAX_GAP:
-            self._window = self._pause = None
+            self._window = None
             return
         h = (s.at - last.at) / timedelta(hours=1)
         kw = delivered_kw(last)
@@ -125,21 +125,11 @@ class Learner:
         self._maybe_save(s.at)
 
     def _learn_output(self, last: Sample, kw: float | None, h: float) -> None:
-        if kw is None or last.compressor_hz is None:
-            self._pause = None
+        if kw is None or not last.charging:
             return
-        if last.compressor_hz <= 0:
-            # A defrost, or the end of the run? Only known once the compressor restarts.
-            if self._pause is not None:
-                kwh, hours = self._pause[0] + kw * h, self._pause[1] + h
-                self._pause = (kwh, hours) if timedelta(hours=hours) < MAX_PAUSE else None
-            return
-        kwh, hours = self._pause or (0.0, 0.0)
-        self._pause = (0.0, 0.0)
-        kwh, hours = kwh + kw * h, hours + h
         e = self.est
-        e.hp_heat_kw = _average(e.hp_heat_kw, e.hp_hours, kwh / hours, hours, self.cfg.hp_tau_hours)
-        e.hp_hours += hours
+        e.hp_heat_kw = _average(e.hp_heat_kw, e.hp_hours, kw, h, self.cfg.hp_tau_hours)
+        e.hp_hours += h
 
     def _learn_load(self, s: Sample, last: Sample, kw: float | None, h: float) -> None:
         if kw is None or last.outdoor is None or s.stored_kwh is None:

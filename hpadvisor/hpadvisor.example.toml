@@ -18,7 +18,7 @@ prefix = "hpadvisor"                           # our own status/state topics
 # Hot water: the top layer, where the upper coil sits.
 dhw_layer = "t161"
 dhw_min = 48.0            # °C, the top must not drop below this
-dhw_cooling_rate = 1.0    # K/h the top cools while off (losses + showers)
+dhw_cooling_rate = 0.4    # K/h the top cools while off (0.1-0.35 measured, incl. showers)
 dhw_heating_rate = 3.0    # K/h the top warms while running
 
 # Radiators: the shunt draws at radiator_draw_cm and needs radiator_need + margin there.
@@ -26,6 +26,7 @@ radiator_layer = "t130"
 radiator_draw_cm = 126.0
 radiator_curve = [[-15.0, 45.0], [15.0, 30.0]]  # [outdoor, needed supply] °C, linear between
 radiator_margin = 2.0
+reserve_kwh = 0.8         # start with this much left (~15 min): a new run warms up slowly
 radiator_return_fallback = 32.0  # °C, when the radiator return sensor is missing
 
 # The house: heat load = load_kw_per_k * (balance_temp - outdoor). 3.4 kW at
@@ -39,11 +40,12 @@ hp_heat_kw = 9.0          # net output into the tank, with defrosts, until learn
 charge_target = 58.0      # fixed outlet temperature, SetZ1HeatRequestTemperature
 full_margin = 3.0         # the tank counts as full at charge_target - full_margin
 
-# A new run starts once the usable heat is below restart_below of a full tank (or the
-# top is within dhw_restart_margin of dhw_min), and charges the tank full: a few full
-# charges rather than many small top-ups.
-restart_below = 0.5
-dhw_restart_margin = 2.0
+hp_cop = 2.4              # heat into the tank / electricity, over a whole charge
+cop_loss_per_k = 0.01     # more electricity per K the tank gets fuller (hotter intake)
+
+# Each start counts as this much money (öre) in the plan, on top of the electricity.
+# Higher gives fewer, longer runs.
+start_cost = 200.0
 min_run_minutes = 45.0
 min_off_minutes = 45.0
 horizon_hours = 24.0
@@ -61,8 +63,8 @@ max_off_hours = 2.0
 # (README: Learning). Kept in $XDG_CACHE_HOME/hpadvisor/learned.json.
 [learn]
 enabled = true
-hp_tau_hours = 12.0          # memory of the output average, in compressor hours
-min_hp_hours = 1.0           # compressor hours before the learned output is used
+hp_tau_hours = 12.0          # memory of the output average, in hours of charging
+min_hp_hours = 1.0           # hours of charging before the learned output is used
 load_window_minutes = 60.0   # tank energy balance over windows this long
 load_tau_hours = 72.0        # memory of the demand average
 min_load_hours = 6.0         # hours of windows before the learned demand is used

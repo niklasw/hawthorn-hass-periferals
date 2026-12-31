@@ -38,7 +38,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
-from hpadvisor.charge import ChargeController, Decision
+from hpadvisor.charge import ChargeController, Decision, tank_full
 from hpadvisor.config import Config
 from hpadvisor.heishamon import STATE_TOPICS, CommandSender, HeatPumpState
 from hpadvisor.learn import Learner, Sample
@@ -117,7 +117,7 @@ class Service:
         self.inputs = Inputs()
         self.lock = threading.Lock()
         self.wake = threading.Event()
-        self.controller = ChargeController(cfg.charge, cfg.frost, cfg.tank)
+        self.controller = ChargeController(cfg.charge, cfg.frost, cfg.tank, follow=cfg.dry_run)
         self.learner = Learner(cfg.learn, cfg.charge.balance_temp, learned_path())
 
         topics = cfg.topics
@@ -140,6 +140,7 @@ class Service:
         self.sender = CommandSender(self._publish, topics.heishamon_base, dry_run=cfg.dry_run)
         self._last_state = ""
         self._last_tank = ""
+        self._last_on: bool | None = None  # the last decision
 
     def _publish(self, topic: str, payload: str, *, retain: bool = False) -> None:
         self.client.publish(topic, payload, qos=1, retain=retain)
@@ -214,7 +215,9 @@ class Service:
                 flow_lpm=hp.flow_lpm,
                 supply=pipes.get("heatpump_supply") or hp.outlet_temp,
                 ret=pipes.get("heatpump_return") or hp.inlet_temp,
-                compressor_hz=hp.compressor_hz,
+                charging=None
+                if hp.on is None
+                else hp.on and not tank_full(self.cfg.charge, tank.layers),
             )
         )
         self.controller.cfg = replace(
@@ -223,9 +226,9 @@ class Service:
             load_kw_per_k=self.learner.load_kw_per_k(self.cfg.charge.load_kw_per_k),
         )
 
-        was_on = self.controller.running
         decision = self.controller.step(now, tank, outdoor, slots, hp)
-        if decision.on != was_on:
+        if decision.on != self._last_on:
+            self._last_on = decision.on
             m = decision.model
             log.info(
                 "Heat pump %s: %s%s",
@@ -239,6 +242,9 @@ class Service:
 
         payload = state_payload(decision, self.cfg)
         est = self.learner.est
+        payload["heatpump_on"] = hp.on  # what it really does: differs in a dry run
+        payload["front_cm"] = _r(self.controller.front.cm, 0)
+        payload["front_pace"] = _r(self.controller.front.pace, 2)
         payload["hp_heat_kw"] = _r(self.controller.cfg.hp_heat_kw, 2)
         payload["load_kw_per_k"] = _r(self.controller.cfg.load_kw_per_k, 3)
         payload["learned"] = {

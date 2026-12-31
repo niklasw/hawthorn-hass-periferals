@@ -78,9 +78,9 @@ def test_tick_runs_when_cheap_and_needed(service: tuple[Service, list[tuple[str,
         ("Heating_Mode", "1"),
     ]:
         svc._handle(f"panasonic_heat_pump/main/{name}", value, retained=True)
-    feed_tank(svc, 38, 45, 50, 52)
+    feed_tank(svc, 36, 38, 51, 52)
 
-    decision = svc.tick(now)
+    decision = svc.tick(start)
 
     assert decision.on
     assert decision.reason == "planned run"
@@ -89,7 +89,29 @@ def test_tick_runs_when_cheap_and_needed(service: tuple[Service, list[tuple[str,
     assert state["on"]
     assert state["outdoor"] == 0.5
     assert state["load_kw"] == pytest.approx(3.135, abs=0.01)
-    assert state["runs"][0]["avg_price"] == 20.0
+    # All the cheap hours; it may add a dear quarter to fill the tank and save a start.
+    assert datetime.fromisoformat(state["runs"][0]["end"]) >= start + timedelta(hours=2)
+    assert state["runs"][0]["avg_price"] < 100
+
+
+def test_dry_run_reports_what_it_would_do(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    svc = Service(Config(dry_run=True))
+    published: list[tuple[str, str]] = []
+    monkeypatch.setattr(svc.client, "publish", lambda t, p, **_: published.append((t, p)))
+    now = datetime.now(UTC)
+    start = now.replace(minute=0, second=0, microsecond=0)
+    svc._handle("spotprice/SE3/schedule", schedule(start, [20.0] * 8 + [300.0] * 96), retained=True)
+    svc._handle("outdoor/temperature_1h", "0.5", retained=True)
+    svc._handle("panasonic_heat_pump/main/Heatpump_State", "0", retained=True)
+    feed_tank(svc, 35, 36, 38, 52)  # below the need
+    for minutes in range(0, 14, 2):
+        assert svc.tick(now + timedelta(minutes=minutes)).on
+    assert commands(published) == []
+    state = json.loads(dict(published)["hpadvisor/charge/state"])
+    assert state["on"]
+    assert state["heatpump_on"] is False
+    assert state["reason"] == "tank below need"
 
 
 def test_missing_sensors_leave_it_on(service: tuple[Service, list[tuple[str, str]]]) -> None:

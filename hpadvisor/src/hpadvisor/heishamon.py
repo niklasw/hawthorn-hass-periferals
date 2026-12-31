@@ -30,7 +30,6 @@ STATE_TOPICS = (
     "Operating_Mode_State",
     "Pump_Flow",
     "Main_Outlet_Temp",
-    "Compressor_Freq",
 )
 DIRECT_HEATING_MODE = 1  # Heating_Mode: 0 = weather compensation curve, 1 = direct (fixed)
 
@@ -47,7 +46,6 @@ class HeatPumpState:
     operating_mode: int | None = None
     flow_lpm: float | None = None
     outlet_temp: float | None = None
-    compressor_hz: float | None = None
 
     def update(self, name: str, payload: str) -> None:
         value = float(payload)
@@ -68,8 +66,6 @@ class HeatPumpState:
                 self.flow_lpm = value
             case "Main_Outlet_Temp":
                 self.outlet_temp = value
-            case "Compressor_Freq":
-                self.compressor_hz = value
 
 
 Publish = Callable[[str, str], None]

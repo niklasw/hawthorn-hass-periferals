@@ -1,9 +1,11 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from hpadvisor.charge import (
     ChargeController,
+    FrontTracker,
     Model,
     heat_load_kw,
     plan,
@@ -95,11 +97,12 @@ def test_runs_in_the_cheapest_hours_before_the_tank_runs_out() -> None:
     prices[8:16] = [50.0] * 8  # 15:00-17:00 local is cheap
     p = plan(NOW, m, slots(prices), CFG)
     assert p.hours_left is not None
-    assert 2 < p.hours_left < 8
+    assert 2 <= p.hours_left < 8
     assert not p.on_now
+    # All of the cheap hours; longer if that saves a start later.
     first = p.runs[0]
-    assert first.start == NOW + 8 * QUARTER
-    assert first.avg_price == 50.0
+    assert NOW + 4 * QUARTER <= first.start <= NOW + 8 * QUARTER
+    assert first.end >= NOW + 16 * QUARTER
 
 
 def test_a_full_tank_is_not_held_full() -> None:
@@ -227,20 +230,116 @@ def test_frost_guard_is_opt_in() -> None:
     assert d.reason.startswith("frost guard: off 2.0 h")
 
 
-def test_a_run_ends_when_the_compressor_idles() -> None:
+def test_a_run_ends_when_the_tank_is_full() -> None:
     c = controller()
-    cheap = slots([10.0] * 8 + [300.0] * 88)
-    tank = snap(40, 50, 55, 55)  # the model sees room
-    assert c.step(NOW, tank, 0.0, cheap).on
-    hp = HeatPumpState(on=True, compressor_hz=0)
-    t = NOW + timedelta(minutes=40)
-    assert c.step(t, tank, 0.0, cheap, hp).on  # idle, but inside the minimum run time
-    d = c.step(t + timedelta(minutes=10), tank, 0.0, cheap, hp)
+    cheap = slots([10.0] * 96)
+    on = HeatPumpState(on=True)
+    assert c.step(NOW, snap(35, 36, 42, 52), 0.0, cheap).on
+    full = snap(54.5, 55.5, 55.5, 55.8)
+    assert c.step(NOW + timedelta(minutes=40), full, 0.0, cheap, on).on  # minimum run time
+    d = c.step(NOW + timedelta(minutes=50), full, 0.0, cheap, on)
     assert not d.on
-    assert d.reason == "tank full: compressor idle"
-    # The compressor working again resets the idle timer.
-    c2 = controller()
-    c2.step(NOW, tank, 0.0, cheap)
-    c2.step(NOW + timedelta(minutes=40), tank, 0.0, cheap, hp)
-    c2.step(NOW + timedelta(minutes=45), tank, 0.0, cheap, HeatPumpState(compressor_hz=30))
-    assert c2.step(NOW + timedelta(minutes=52), tank, 0.0, cheap, hp).on
+    assert d.reason == "tank full"
+
+
+def test_each_start_costs() -> None:
+    m = model(snap(35, 36, 50, 52), outdoor=0, cfg=CFG)
+    zigzag = slots([200.0, 200.0, 200.0, 200.0, 150.0, 150.0, 150.0, 150.0] * 12)
+    free = plan(NOW, m, zigzag, replace(CFG, start_cost=0.0))
+    dear = plan(NOW, m, zigzag, replace(CFG, start_cost=500.0))
+    assert len(dear.runs) < len(free.runs)
+
+
+def test_a_run_goes_on_rather_than_start_again() -> None:
+    # The start is paid for: with flat prices a run fills the tank before it stops.
+    tank = snap(44, 45, 46, 50)
+    flat = slots([100.0] * 96)
+    assert plan(NOW, model(tank), flat, CFG, running=True).on_now
+    assert not plan(NOW, model(tank), flat, CFG).on_now
+
+
+# --- the front between the sensors -------------------------------------------------
+
+
+def track(
+    f: FrontTracker, minutes: int, t: tuple[float, float, float], *, off: bool = True
+) -> None:
+    f.update(
+        NOW + timedelta(minutes=minutes),
+        TANK,
+        {"t030": t[0], "t095": t[1], "t130": t[2], "t161": 52.0},
+        off=off,
+        need=39.5,
+        return_temp=35.0,
+        load_kw=3.0,
+        draw_cm=126.0,
+    )
+
+
+def test_the_front_moves_between_the_sensors() -> None:
+    f = FrontTracker(pace=1.0)
+    track(f, 0, (52, 52, 52))
+    assert f.cm == 0
+    track(f, 20, (36, 52, 52))
+    assert f.cm == 30
+    track(f, 50, (35, 52, 52))
+    speed = 3.0 / (LITRE_CM * KWH * 17) / 60  # cm per minute: ~0.6
+    assert f.cm == pytest.approx(30 + 30 * speed)
+    # It reaches t095 later than that says: the front is slower.
+    late = 20 + round(65 / speed / 0.8)
+    track(f, late, (35, 36, 52))
+    assert f.cm == 95
+    assert f.pace == pytest.approx(0.94, abs=0.01)  # part of the way from 1 to 0.8
+    # It stops at the draw point while the sensor there is still hot.
+    track(f, late + 600, (35, 35, 52))
+    assert f.cm == 126
+    track(f, late + 610, (50, 50, 50), off=False)
+    assert f.cm is None
+
+
+def test_usable_heat_follows_the_front() -> None:
+    layers: dict[str, float | None] = {"t030": 35.0, "t095": 52.0, "t130": 52.0, "t161": 52.0}
+
+    def usable(front: float | None) -> float:
+        got = usable_kwh(TANK, layers, need=39.5, return_temp=35, draw_cm=126, front_cm=front)
+        assert got is not None
+        return got
+
+    per_cm = LITRE_CM * KWH * 17
+    assert usable(40) == pytest.approx(86 * per_cm)
+    assert usable(90) == pytest.approx(36 * per_cm)
+    assert usable(None) == pytest.approx(63.5 * per_cm)  # halfway between t030 and t095
+    layers["t095"] = 35.0
+    assert usable(100) == pytest.approx(26 * per_cm)
+    assert usable(122) == pytest.approx(4 * per_cm)
+
+
+def test_a_run_does_not_stop_at_lukewarm() -> None:
+    # Mixed to 38 °C: heat, but none the radiators can use (39.5).
+    tank = snap(38, 38, 38, 50, ret=35)
+    m = Model.build(CFG, TANK, tank, 0.0, running=True)
+    assert m is not None
+    assert 0 < m.usable_kwh < m.lukewarm_kwh
+    dear_now = slots([400.0] * 4 + [100.0] * 92)
+    assert plan(NOW, m, dear_now, CFG, running=True).on_now
+    assert model(tank).usable_kwh == 0  # switched off, it is of no use
+
+
+# --- the dry run --------------------------------------------------------------------
+
+
+def test_a_dry_run_follows_the_real_heat_pump() -> None:
+    c = ChargeController(CFG, FrostConfig(), TANK, follow=True)
+    cheap = slots([10.0] * 8 + [300.0] * 88)
+    tank = snap(40, 50, 55, 55)
+    off, on = HeatPumpState(on=False), HeatPumpState(on=True)
+    assert c.step(NOW, tank, 0.0, cheap, off).on is False  # minimum off time from the first look
+    later = NOW + timedelta(minutes=50)
+    assert c.step(later, tank, 0.0, cheap, off).on  # it would start now ...
+    assert c.running is False  # ... but nothing starts
+    d = c.step(later + timedelta(minutes=30), tank, 0.0, cheap, off)
+    assert d.on
+    assert d.reason == "planned run"  # no "tank full", no minimum run time
+    c.step(later + timedelta(minutes=40), tank, 0.0, cheap, on)
+    assert c.running is True
+    assert c.changed_at == later + timedelta(minutes=40)
