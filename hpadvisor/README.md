@@ -6,6 +6,8 @@ talking to [HeishaMon](https://github.com/Egyras/HeishaMon) over MQTT. The heat 
 hot water coils. hpadvisor switches the heat pump on in cheap hours and off in between, so the
 tank covers the house through the dear ones.
 
+The idea behind it, with pictures: [STRATEGY.md](STRATEGY.md).
+
 **Status: dry-run by default.** The model's numbers are first guesses from one test; watch
 `hpadvisor/charge/state` and tune them (see [Tuning](#tuning)).
 
